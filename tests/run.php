@@ -434,6 +434,29 @@ same('after hours: an older sidecar without stream info gets no stream checks', 
 check('after hours: not installed still warns for an older sidecar', count($ahHealth(['installed' => false,
     'config' => null, 'playing' => ''], ['stream' => null])) === 1);
 
+// the badge: Degraded only while the audience hears another stream (#11)
+$ahState = function (?array $ahS, array $snapOver = []) use ($stream, $noDns) {
+    $r = cs_fetch(fake(routes(array_replace_recursive($stream, $snapOver))), ADDR, FAKE_TOKEN);
+    $r['after_hours'] = $ahS;
+    $r['resolve'] = $noDns;
+    return cs_state($r);
+};
+$st = $ahState($ah(['CarolSync' => $mine, 'Station' => $station], 'http://radio.example/live.mp3'));
+check('badge: playing the station is Degraded', $st['key'] === 'degraded'
+    && strpos($st['headline'], 'another stream') !== false && strpos($st['body'], '"Station"') !== false);
+same('badge: an unnamed address', 'degraded', $ahState($ah([], 'http://elsewhere.example/x.mp3'))['key']);
+check('badge: unnamed address says another stream', strpos($ahState($ah([], 'http://elsewhere.example/x.mp3'))['body'], 'playing another stream') !== false);
+same('badge: playing CarolSync is Live', 'live', $ahState($ah(['CarolSync' => $mine], $want))['key']);
+same('badge: order warnings alone stay Live', 'live',
+    $ahState($ah(['CarolSync' => ['priority' => 3] + $mine, 'Station' => $station], $want))['key']);
+same('badge: After Hours stopped stays Live (Health says so)', 'live', $ahState($ah(['CarolSync' => $mine]))['key']);
+same('badge: not installed stays Live', 'live', $ahState(['installed' => false, 'config' => null, 'playing' => ''])['key']);
+same('badge: gate closed is Idle, whatever After Hours plays', 'idle',
+    $ahState($ah([], 'http://radio.example/live.mp3'), ['gate' => ['open' => false]])['key']);
+same('badge: older sidecar without stream info stays Live', 'live',
+    $ahState($ah([], 'http://radio.example/live.mp3'), ['stream' => null])['key']);
+same('badge: After Hours not read stays Live', 'live', $ahState(null)['key']);
+
 // matching: port and path must agree; the host by name, by address, or unknown
 $t = cs_stream_target(snap($stream), ADDR);
 same('stream target from the connected address', ['sidecar.test', 8010, '/carolsync.mp3'], $t);
