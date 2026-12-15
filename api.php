@@ -62,9 +62,18 @@ function cs_body(): ?array
     return cs_json_body(file_get_contents('php://input', false, null, 0, 4097) ?: '');
 }
 
+/** cs_fetch, plus After Hours' settings read from FPP's media and plugin folders. */
+function cs_fetch_all(?string $address, ?string $token): array
+{
+    global $settings;
+    $r = cs_fetch('cs_curl', $address, $token);
+    $r['after_hours'] = cs_after_hours_read($settings['mediaDirectory'], $settings['pluginDirectory']);
+    return $r;
+}
+
 function cs_status_reply(array $conn)
 {
-    return cs_reply(cs_view(cs_fetch('cs_curl', $conn['address'], $conn['token'])));
+    return cs_reply(cs_view(cs_fetch_all($conn['address'], $conn['token'])));
 }
 
 function cs_api_status()
@@ -150,7 +159,7 @@ function cs_api_test()
     if ($err !== null) {
         return cs_reply(['error' => $err], 400);
     }
-    return cs_reply(cs_view(cs_fetch('cs_curl', $address, $token)));
+    return cs_reply(cs_view(cs_fetch_all($address, $token)));
 }
 
 function cs_api_save()
@@ -229,7 +238,7 @@ function cs_api_debug()
     if ($refused) {
         return $refused;
     }
-    $r = cs_fetch('cs_curl', $conn['address'], $conn['token']);
+    $r = cs_fetch_all($conn['address'], $conn['token']);
     // JSON, not text: no browser will ever render sidecar-supplied strings in it as HTML.
     return cs_reply(['text' => cs_debug_report($r, ['plugin' => CS_PLUGIN_VERSION, 'php' => PHP_VERSION],
         $conn['address'], $conn['token'])]);
