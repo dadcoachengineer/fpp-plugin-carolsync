@@ -109,7 +109,7 @@
         <thead><tr><th scope="col">If you see</th><th scope="col">Try</th></tr></thead>
         <tbody>
           <tr><td>Unreachable</td><td>Check the address, and that <code>server.host</code> is not <code>127.0.0.1</code>.</td></tr>
-          <tr><td>Token rejected</td><td><code>CAROLSYNC_TOKEN</code> in .env was changed. Paste the new value and save.</td></tr>
+          <tr><td>Token rejected</td><td>CarolSync was set up again, this FPP was removed under Connected apps, or its access code changed. Use <strong>Connect to CarolSync</strong> above, then Allow in CarolSync.</td></tr>
           <tr><td>Connected, but faces are dark</td><td>Usually the gate: the playing playlist is not in <code>gate.playlists</code>.</td></tr>
           <tr><td>Every prop sings every part</td><td>Tag props <code>voice: low</code> or <code>voice: high</code> in config.yaml.</td></tr>
         </tbody>

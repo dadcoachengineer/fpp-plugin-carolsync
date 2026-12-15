@@ -384,7 +384,7 @@ function cs_state(array $r): array
     }
     if ($st['code'] === 401) {
         return $s('token_rejected', 'Token rejected', 'The sidecar said no.',
-            'The saved token does not match CAROLSYNC_TOKEN.');
+            'CarolSync no longer accepts this FPP: it was set up again, this FPP was removed under Connected apps, or its access code changed.');
     }
     if ($st['code'] !== 200 || !is_array($st['json']) || !isset($st['json']['version'])) {
         $why = isset($st['json']['error']) && is_string($st['json']['error']) ? $st['json']['error'] : 'HTTP ' . $st['code'];
@@ -454,13 +454,13 @@ function cs_health(array $r): array
     };
     switch ($st['key']) {
         case 'not_set_up':
-            $add('warning', 'CarolSync is not connected.', 'Enter the sidecar address and token on the setup page.');
+            $add('warning', 'CarolSync is not connected.', 'Use Connect to CarolSync on the setup page.');
             return $h;
         case 'unreachable':
             $add('error', $st['body'], 'Check that the sidecar is running and that server.host is 0.0.0.0, not 127.0.0.1.');
             return $h;
         case 'token_rejected':
-            $add('error', $st['body'], 'Paste the current CAROLSYNC_TOKEN on the setup page.');
+            $add('error', $st['body'], 'Connect again: Connect to CarolSync on the setup page, then Allow in CarolSync.');
             return $h;
     }
     $snap = $r['status']['json'];
