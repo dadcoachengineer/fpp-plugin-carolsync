@@ -21,9 +21,16 @@ Colors follow FPP's light or dark theme.
 
 ## Install
 
-Until it is listed: FPP > Content Setup > Plugin Manager, paste
+Until it is in FPP's plugin list, install it from this URL:
+
 `https://raw.githubusercontent.com/dadcoachengineer/fpp-plugin-carolsync/main/pluginInfo.json`
-into the plugin URL field, then **Install**.
+
+- **FPP 10:** FPP takes a pasted plugin URL only at the Developer interface level. Set Status/Control >
+  FPP Settings > UI > **User Interface Level** to **Developer**. Then open Content Setup > Plugin
+  Manager and paste the URL into the search box: CarolSync appears, marked as loaded from a URL.
+  Press **Install** and confirm. The plugin keeps working if you set the level back afterwards.
+- **FPP 9:** open Content Setup > Plugin Manager, paste the URL into the search box, press
+  **Get Plugin Info**, then **Install**.
 
 Needs FPP 9 or later and a CarolSync sidecar that FPP can reach (`server.host: 0.0.0.0` in its
 `config.yaml`; its setup wizard sets that). The prop previews, each prop's voice and Connect need a
