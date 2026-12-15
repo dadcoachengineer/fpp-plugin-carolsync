@@ -138,17 +138,22 @@ function cs_load_conn(string $dataDir): array
 
 function cs_save_conn(string $dataDir, array $conn): bool
 {
+    return cs_write_private($dataDir, cs_conn_path($dataDir), [
+        'address' => $conn['address'] ?? null,
+        'token' => $conn['token'] ?? null,
+        'trusted_hosts' => array_values($conn['trusted_hosts'] ?? []),
+    ]);
+}
+
+/** Write JSON to $path in $dataDir, readable only by this user, in one step (rename). */
+function cs_write_private(string $dataDir, string $path, array $data): bool
+{
     if (!is_dir($dataDir) && !@mkdir($dataDir, 0700, true)) {
         return false;
     }
     @chmod($dataDir, 0700);
-    $path = cs_conn_path($dataDir);
     $tmp = $path . '.' . bin2hex(random_bytes(6)) . '.tmp';
-    $body = json_encode([
-        'address' => $conn['address'] ?? null,
-        'token' => $conn['token'] ?? null,
-        'trusted_hosts' => array_values($conn['trusted_hosts'] ?? []),
-    ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+    $body = json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
     $old = umask(077);
     try {
         if (@file_put_contents($tmp, $body, LOCK_EX) !== strlen($body)) {
@@ -273,7 +278,7 @@ function cs_curl(string $method, string $url, ?string $token, ?string $body): ar
 }
 
 /** One call to the sidecar: ['code', 'json' (array or null), 'error' (string or null)]. */
-function cs_call(callable $http, string $address, string $token, string $method, string $path, ?array $body = null): array
+function cs_call(callable $http, string $address, ?string $token, string $method, string $path, ?array $body = null): array
 {
     [$code, $raw, $err] = $http($method, $address . $path, $token, $body === null ? null : json_encode($body));
     $json = null;
@@ -583,3 +588,189 @@ function cs_debug_report(array $r, array $versions, ?string $address, ?string $t
     $text = implode("\n", $lines) . "\n";
     return $token === null || $token === '' ? $text : str_replace($token, '********', $text);
 }
+
+
+// ---- finding CarolSync and connecting by approval ----
+//
+// Find: ask every address on this FPP's own private /24 networks for /healthz on the sidecar's
+// port; CarolSync answers {"app": "carolsync", "name", "version"} (with "setup": true before setup).
+// Connect: POST /api/pair/request; both screens show the same code; after Allow in CarolSync's web
+// page, POST /api/pair/poll hands this FPP its own key once. The key is saved like a typed token.
+
+const CS_PORT = 8020;
+const CS_PAIR_TTL_S = 300;
+
+/** Private IPv4 addresses of this FPP, from net_get_interfaces()-style data. */
+function cs_local_ipv4(array $interfaces): array
+{
+    $out = [];
+    foreach ($interfaces as $name => $iface) {
+        if ($name === 'lo' || !is_array($iface['unicast'] ?? null)) {
+            continue;
+        }
+        foreach ($iface['unicast'] as $u) {
+            $ip = is_array($u) ? ($u['address'] ?? null) : null;
+            if (!is_string($ip) || !filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+                continue;
+            }
+            $private = !filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE);
+            if ($private && strpos($ip, '127.') !== 0 && strpos($ip, '169.254.') !== 0 && !in_array($ip, $out, true)) {
+                $out[] = $ip;
+            }
+        }
+    }
+    return $out;
+}
+
+/** Every address on the /24 networks of $ips (this FPP's own addresses included: CarolSync may run here). */
+function cs_scan_targets(array $ips, int $max = 1024): array
+{
+    $out = [];
+    foreach ($ips as $ip) {
+        $p = explode('.', $ip);
+        for ($i = 1; $i <= 254 && count($out) < $max; $i++) {
+            $a = "$p[0].$p[1].$p[2].$i";
+            if (!in_array($a, $out, true)) {
+                $out[] = $a;
+            }
+        }
+    }
+    return $out;
+}
+
+/** A /healthz answer from CarolSync, as ['name', 'version', 'setup'], or null for anything else. */
+function cs_parse_hello(int $code, string $raw): ?array
+{
+    if ($code !== 200 && $code !== 503) {
+        return null;
+    }
+    $d = json_decode($raw, true);
+    if (!is_array($d) || ($d['app'] ?? null) !== 'carolsync') {
+        return null;
+    }
+    $clean = function ($v, int $max) {
+        return is_string($v) ? substr(preg_replace('/[^\w .:()@+-]/u', '', $v) ?? '', 0, $max) : '';
+    };
+    return ['name' => $clean($d['name'] ?? '', 64), 'version' => $clean($d['version'] ?? '', 32),
+            'setup' => ($d['setup'] ?? false) === true];
+}
+
+/** GET /healthz on many hosts at once: [address => [code, body]] for those that answered. */
+function cs_probe_many(array $hosts, int $port, float $timeout = 0.6): array
+{
+    $mh = curl_multi_init();
+    $handles = [];
+    foreach ($hosts as $h) {
+        $address = "http://$h:$port";
+        $ch = curl_init("$address/healthz");
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT_MS => (int)($timeout * 1000),
+            CURLOPT_TIMEOUT_MS => (int)($timeout * 2000),
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTP,
+            CURLOPT_PROXY => '',
+            CURLOPT_NOPROXY => '*',
+            CURLOPT_MAXFILESIZE => 4096,
+            CURLOPT_HTTPHEADER => ['Accept: application/json'],
+        ]);
+        curl_multi_add_handle($mh, $ch);
+        $handles[$address] = $ch;
+    }
+    do {
+        $status = curl_multi_exec($mh, $running);
+        if ($running) {
+            curl_multi_select($mh, 0.2);
+        }
+    } while ($running && $status === CURLM_OK);
+    $out = [];
+    foreach ($handles as $address => $ch) {
+        $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        if ($code > 0) {
+            $out[$address] = [$code, (string)curl_multi_getcontent($ch)];
+        }
+        curl_multi_remove_handle($mh, $ch);
+    }
+    curl_multi_close($mh);
+    return $out;
+}
+
+/** CarolSync servers among probe answers: [['address', 'name', 'version', 'setup'], ...], sorted. */
+function cs_found(array $answers): array
+{
+    $out = [];
+    foreach ($answers as $address => [$code, $raw]) {
+        $hello = cs_parse_hello((int)$code, (string)$raw);
+        if ($hello !== null) {
+            $out[] = ['address' => $address] + $hello;
+        }
+    }
+    usort($out, fn($a, $b) => strnatcmp($a['address'], $b['address']));
+    return $out;
+}
+
+function cs_pair_path(string $dataDir): string
+{
+    return rtrim($dataDir, '/') . '/pairing.json';
+}
+
+/** The pairing request in progress, or null (none, or expired). */
+function cs_load_pair(string $dataDir, int $now): ?array
+{
+    $path = cs_pair_path($dataDir);
+    $raw = is_file($path) ? @file_get_contents($path, false, null, 0, 4096) : false;
+    $d = is_string($raw) ? json_decode($raw, true) : null;
+    if (!is_array($d) || !is_string($d['address'] ?? null) || !is_string($d['id'] ?? null)
+        || !is_string($d['poll'] ?? null) || !is_string($d['code'] ?? null) || !is_int($d['at'] ?? null)
+        || $now - $d['at'] > CS_PAIR_TTL_S) {
+        return null;
+    }
+    return $d;
+}
+
+function cs_clear_pair(string $dataDir): void
+{
+    @unlink(cs_pair_path($dataDir));
+}
+
+/** Ask CarolSync at $address to connect: [pending, null] or [null, error]. */
+function cs_pair_start(callable $http, string $address, string $fppName, int $now): array
+{
+    $name = 'FPP ' . (cs_host_name(strtolower($fppName)) ?? 'player');
+    $r = cs_call($http, $address, null, 'POST', '/api/pair/request', ['name' => $name]);
+    if ($r['code'] === 0) {
+        return [null, 'CarolSync did not answer at ' . $address . ' (' . $r['error'] . ')'];
+    }
+    $j = $r['json'] ?? [];
+    if ($r['code'] === 404) {
+        return [null, 'That CarolSync is too old to connect this way; update it, or use its access code below'];
+    }
+    if ($r['code'] !== 200) {
+        return [null, is_string($j['error'] ?? null) ? $j['error'] : 'CarolSync answered HTTP ' . $r['code']];
+    }
+    if (!is_string($j['id'] ?? null) || !is_string($j['poll'] ?? null) || !preg_match('/^[0-9]{4}$/', $j['code'] ?? '')) {
+        return [null, 'CarolSync gave an answer this plugin does not understand'];
+    }
+    return [['address' => $address, 'id' => $j['id'], 'poll' => $j['poll'], 'code' => $j['code'], 'at' => $now], null];
+}
+
+/** Ask whether the request was allowed: ['status' => waiting|allowed|denied|expired|error, 'token'?, 'error'?]. */
+function cs_pair_poll(callable $http, array $pending): array
+{
+    $r = cs_call($http, $pending['address'], null, 'POST', '/api/pair/poll', ['id' => $pending['id'], 'poll' => $pending['poll']]);
+    if ($r['code'] !== 200 || !is_array($r['json'])) {
+        return ['status' => 'error', 'error' => $r['code'] === 0 ? 'CarolSync did not answer (' . $r['error'] . ')'
+            : 'CarolSync answered HTTP ' . $r['code']];
+    }
+    $status = $r['json']['status'] ?? null;
+    if ($status === 'allowed') {
+        $token = $r['json']['token'] ?? null;
+        if (!is_string($token) || cs_token_error($token) !== null) {
+            return ['status' => 'error', 'error' => 'CarolSync sent a key this plugin cannot use'];
+        }
+        return ['status' => 'allowed', 'token' => $token];
+    }
+    return ['status' => in_array($status, ['waiting', 'denied', 'expired'], true) ? $status : 'error',
+            'error' => in_array($status, ['waiting', 'denied', 'expired'], true) ? null : 'unexpected answer'];
+}
+

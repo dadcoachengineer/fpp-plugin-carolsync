@@ -23,10 +23,46 @@
     <button type="button" class="btn btn-sm btn-success" id="cs-approve-btn">Approve</button>
   </div>
 
+  <section class="cs-section" id="cs-connect" aria-labelledby="cs-h-connect">
+    <h3 class="cs-h" id="cs-h-connect">Connect to CarolSync</h3>
+    <p class="cs-help">Find CarolSync on your network and connect with a code: nothing to copy and paste.</p>
+    <div class="cs-row cs-row-tight">
+      <button type="button" class="btn btn-outline-secondary" id="cs-find">
+        <svg class="cs-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>Find CarolSync
+      </button>
+      <span class="cs-help cs-inline-status" id="cs-find-status" role="status"></span>
+    </div>
+    <ul class="list-group cs-found" id="cs-found"></ul>
+    <div class="cs-row cs-row-tight">
+      <label class="cs-label" for="cs-pair-address">Or type its address</label>
+      <div class="cs-field cs-field-inline">
+        <input type="text" class="form-control" id="cs-pair-address" autocomplete="off" spellcheck="false" placeholder="http://192.0.2.5:8020">
+        <button type="button" class="btn btn-outline-secondary" id="cs-pair-typed">Connect</button>
+      </div>
+    </div>
+    <div class="alert alert-info cs-pairing" id="cs-pairing" role="status" hidden>
+      <div class="cs-pair-code-box">
+        <span class="cs-help">Your code</span>
+        <strong class="cs-pair-code" id="cs-pair-code"></strong>
+      </div>
+      <div>
+        <p class="mb-1">Open <a id="cs-pair-link" target="_blank" rel="noopener noreferrer"></a>, type this code where
+          it says this FPP wants to connect, and press <strong>Allow</strong>.</p>
+        <p class="cs-help mb-0"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+          <span id="cs-pair-wait">Waiting for you to allow it…</span>
+          <button type="button" class="btn btn-link btn-sm cs-inline" id="cs-pair-cancel">Cancel</button></p>
+      </div>
+    </div>
+    <div class="alert alert-success" id="cs-paired" role="status" hidden>
+      Connected. <a href="plugin.php?plugin=fpp-plugin-carolsync&amp;page=status.php">See your props sing</a>.
+    </div>
+    <p class="text-danger cs-small" id="cs-pair-error" role="alert"></p>
+  </section>
+
   <form id="cs-form" class="cs-section" novalidate>
-    <h3 class="cs-h">Connection</h3>
+    <h3 class="cs-h">Or connect with an access code</h3>
     <div class="cs-row">
-      <label class="cs-label" for="cs-address">Sidecar address</label>
+      <label class="cs-label" for="cs-address">CarolSync address</label>
       <div class="cs-field">
         <input type="text" class="form-control" id="cs-address" name="address" autocomplete="off" spellcheck="false"
                placeholder="http://gpu-host.local:8020" aria-describedby="cs-address-help">
@@ -35,13 +71,14 @@
       </div>
     </div>
     <div class="cs-row">
-      <label class="cs-label" for="cs-token">Access token</label>
+      <label class="cs-label" for="cs-token">Access code</label>
       <div class="cs-field">
         <input type="password" class="form-control" id="cs-token" name="token" autocomplete="off" spellcheck="false"
                aria-describedby="cs-token-help">
-        <p class="cs-help" id="cs-token-help"><span id="cs-token-saved" hidden>A token is saved; leave this empty to keep it.
-          </span><code>CAROLSYNC_TOKEN</code> from the sidecar's .env. It stays on this FPP and is never shown again; a new
-          address always needs it typed again.</p>
+        <p class="cs-help" id="cs-token-help"><span id="cs-token-saved" hidden>A key is saved; leave this empty to keep it.
+          </span>CarolSync's access code (the one its setup showed, in <code>config/token</code>, or
+          <code>CAROLSYNC_TOKEN</code> in its .env). It stays on this FPP and is never shown again; a new address always
+          needs it typed again.</p>
         <button type="button" class="btn btn-link btn-sm cs-inline" id="cs-forget" hidden>Forget the saved token</button>
       </div>
     </div>

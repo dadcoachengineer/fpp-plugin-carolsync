@@ -13,8 +13,9 @@ Status: draft. Not yet listed in FPP's Plugin Manager.
   set up), a Health list with the fix for each problem, each prop as it looks in your show (its
   real pixels on its xLights model, five times a second), each prop's voice and whether it is
   singing now, the live sync offset (+10 / -10 ms, back to config), and an About table.
-- **Content Setup > CarolSync**: the sidecar address and access token (Test, then Save), trusted
-  names, troubleshooting, and debug information to paste into a bug report.
+- **Content Setup > CarolSync**: Connect (find CarolSync on your network and connect with a code),
+  or type its address and access code by hand; trusted names, troubleshooting, and debug information
+  to paste into a bug report.
 
 Colors follow FPP's light or dark theme.
 
@@ -24,9 +25,22 @@ Until it is listed: FPP > Content Setup > Plugin Manager, paste
 `https://raw.githubusercontent.com/dadcoachengineer/fpp-plugin-carolsync/main/pluginInfo.json`
 into the plugin URL field, then **Install**.
 
-Needs FPP 9 or later and a CarolSync sidecar that FPP can reach: `server.host: 0.0.0.0` in its
-`config.yaml`, which in turn needs `CAROLSYNC_TOKEN` in its `.env`. The prop previews and each
-prop's voice show with CarolSync 0.3.1 or later.
+Needs FPP 9 or later and a CarolSync sidecar that FPP can reach (`server.host: 0.0.0.0` in its
+`config.yaml`; its setup wizard sets that). The prop previews, each prop's voice and Connect need a
+CarolSync newer than 0.3.0.
+
+## Connect
+
+1. In FPP, open Content Setup > CarolSync and press **Find CarolSync**. The plugin asks every
+   address on FPP's own local networks (each /24) for CarolSync on port 8020. If yours runs elsewhere,
+   type its address instead.
+2. Press **Connect**. The plugin shows a 4-digit code.
+3. Open CarolSync's web page. At the top it says this FPP wants to connect: type the code and press
+   **Allow**.
+
+The plugin then has its own key, which you can remove from CarolSync's Connected apps at any time.
+That key reaches only what the plugin shows (status, the face preview and the sync offset), not
+CarolSync's settings.
 
 ## Security
 
@@ -36,7 +50,8 @@ itself:
 - The browser only calls the plugin's routes under `/api/plugin/fpp-plugin-carolsync/`. The plugin
   calls the sidecar with the token as a Bearer header. The token is never sent back to a browser.
 - The address, token and trusted names are in `plugindata/fpp-plugin-carolsync/connection.json`
-  (mode 0600). FPP's file and config APIs do not serve that folder, and FPP's generic plugin settings
+  (mode 0600); a connection waiting for Allow is in `pairing.json` beside it, also 0600, and is
+  gone after 5 minutes. FPP's file and config APIs do not serve that folder, and FPP's generic plugin settings
   route cannot change it. A new address always needs the token typed again, so a changed address
   can never receive the old one.
 - Every route refuses a browser `Origin` other than FPP's own; writes accept JSON only.

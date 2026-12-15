@@ -117,3 +117,14 @@ tr[data-level="info"] .cs-level { background: var(--cs-info); color: #212529; }
 .cs .cs-face canvas { display: block; background: #0b0f13; border-radius: 6px; padding: 6px; box-sizing: content-box; }
 .cs .cs-face figcaption { font-size: .85rem; margin-top: .3rem; }
 .cs .cs-face-dark canvas { opacity: .45; }
+
+/* Connect: found servers and the code to type in CarolSync */
+.cs-found { max-width: 43.5rem; margin-bottom: 0.75rem; }
+.cs-found:empty { display: none; }
+.cs-found-item { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.cs-inline-status { margin: 0 0 0 0.75rem; align-self: center; }
+.cs-pairing { display: flex; gap: 1.25rem; align-items: center; max-width: 43.5rem; }
+.cs-pairing[hidden] { display: none; }
+.cs-pair-code-box { display: flex; flex-direction: column; align-items: center; }
+.cs-pair-code { font: 700 2rem ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: 0.2em; }
+.cs-icon { width: 1em; height: 1em; margin-right: 0.35em; vertical-align: -0.125em; fill: none; stroke: currentColor; stroke-width: 2; }

@@ -22,6 +22,10 @@ function getEndpointsfppplugincarolsync()
         ['GET', 'debug', 'cs_api_debug'],
         ['GET', 'faces', 'cs_api_faces'],
         ['GET', 'layout', 'cs_api_layout'],
+        ['POST', 'find', 'cs_api_find'],
+        ['POST', 'pair', 'cs_api_pair'],
+        ['POST', 'pair-poll', 'cs_api_pair_poll'],
+        ['POST', 'pair-cancel', 'cs_api_pair_cancel'],
     ] as [$method, $endpoint, $callback]) {
         $eps[] = ['method' => $method, 'endpoint' => $endpoint, 'callback' => $callback];
     }
@@ -258,3 +262,88 @@ function cs_api_layout()
     $layout = cs_layout('cs_curl', $conn['address'], $conn['token']);
     return cs_reply(['supported' => $layout !== null, 'props' => (object)($layout ?? [])]);
 }
+
+/** Look for CarolSync on this FPP's networks (a POST: it sends a few hundred small requests). */
+function cs_api_find()
+{
+    [$conn, $refused] = cs_guard(true);
+    if ($refused) {
+        return $refused;
+    }
+    $ips = cs_local_ipv4(function_exists('net_get_interfaces') ? (net_get_interfaces() ?: []) : []);
+    $targets = cs_scan_targets($ips);
+    if ($conn['address'] !== null) {
+        $saved = parse_url($conn['address']);
+        if (($saved['port'] ?? CS_PORT) !== CS_PORT || !in_array($saved['host'], $targets, true)) {
+            $found = cs_found(cs_probe_many([$saved['host']], (int)($saved['port'] ?? CS_PORT)));
+        }
+    }
+    $found = array_merge($found ?? [], cs_found(cs_probe_many($targets, CS_PORT)));
+    return cs_reply(['found' => $found, 'networks' => $ips,
+        'connected' => $conn['token'] !== null ? $conn['address'] : null]);
+}
+
+function cs_fpp_name(): string
+{
+    global $settings;
+    return (string)($settings['HostName'] ?? gethostname() ?: 'player');
+}
+
+/** Ask CarolSync at {"address"} to connect this FPP; answers the code both screens show. */
+function cs_api_pair()
+{
+    [$conn, $refused] = cs_guard(true);
+    if ($refused) {
+        return $refused;
+    }
+    [$address, $err] = cs_normalize_address((string)(cs_body()['address'] ?? ''));
+    if ($err !== null) {
+        return cs_reply(['error' => $err], 400);
+    }
+    [$pending, $err] = cs_pair_start('cs_curl', $address, cs_fpp_name(), time());
+    if ($err !== null) {
+        return cs_reply(['error' => $err], 502);
+    }
+    if (!cs_write_private(cs_data_dir(), cs_pair_path(cs_data_dir()), $pending)) {
+        return cs_reply(['error' => 'could not save the request on this FPP'], 500);
+    }
+    return cs_reply(['address' => $address, 'code' => $pending['code'], 'expires_s' => CS_PAIR_TTL_S]);
+}
+
+/** Has CarolSync allowed it yet? On Allow, the key is saved as this FPP's connection. */
+function cs_api_pair_poll()
+{
+    [$conn, $refused] = cs_guard(true);
+    if ($refused) {
+        return $refused;
+    }
+    $pending = cs_load_pair(cs_data_dir(), time());
+    if ($pending === null) {
+        return cs_reply(['status' => 'expired']);
+    }
+    $r = cs_pair_poll('cs_curl', $pending);
+    if ($r['status'] === 'allowed') {
+        $conn['address'] = $pending['address'];
+        $conn['token'] = $r['token'];
+        cs_clear_pair(cs_data_dir());
+        if (!cs_save_conn(cs_data_dir(), $conn)) {
+            return cs_reply(['error' => 'could not save the connection on this FPP'], 500);
+        }
+        return cs_reply(['status' => 'allowed', 'address' => $pending['address']]);
+    }
+    if ($r['status'] === 'denied' || $r['status'] === 'expired') {
+        cs_clear_pair(cs_data_dir());
+    }
+    return cs_reply(['status' => $r['status'], 'code' => $pending['code'], 'error' => $r['error'] ?? null]);
+}
+
+function cs_api_pair_cancel()
+{
+    [, $refused] = cs_guard(true);
+    if ($refused) {
+        return $refused;
+    }
+    cs_clear_pair(cs_data_dir());
+    return cs_reply(['ok' => true]);
+}
+
