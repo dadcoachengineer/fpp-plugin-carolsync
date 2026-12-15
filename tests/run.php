@@ -291,5 +291,75 @@ check('faces from an old sidecar is null', cs_faces(fake(['GET /api/faces' => [4
 same('faces with no props encodes as objects', '{"px":{},"lit":{}}',
     json_encode(cs_faces(fake(['GET /api/faces' => [200, ['px' => []]]]), ADDR, FAKE_TOKEN)));
 
+// ---- finding CarolSync and connecting by approval ----
+
+$ifaces = [
+    'lo' => ['unicast' => [['address' => '127.0.0.1']]],
+    'eth0' => ['unicast' => [['address' => '172.16.5.40'], ['address' => 'fe80::1'], ['address' => '172.16.5.40']]],
+    'docs' => ['unicast' => [['address' => '192.0.2.40']]],                // a documentation range is not a LAN
+    'wlan0' => ['unicast' => [['address' => '169.254.3.4'], ['address' => '8.8.8.8']]],
+    'eth1' => ['unicast' => [['address' => '10.9.8.7']]],
+    'bad' => ['unicast' => 'x'],
+];
+same('local addresses: private IPv4 only, once each', ['172.16.5.40', '10.9.8.7'], cs_local_ipv4($ifaces));
+$targets = cs_scan_targets(['192.0.2.40', '10.9.8.7']);
+check('scan targets: both /24 networks, .1 to .254', count($targets) === 508 && $targets[0] === '192.0.2.1'
+    && in_array('192.0.2.40', $targets, true) && end($targets) === '10.9.8.254');
+same('scan targets are capped', 300, count(cs_scan_targets(['192.0.2.40', '10.9.8.7'], 300)));
+
+same('hello from CarolSync', ['name' => 'show-pc', 'version' => '0.4.0', 'setup' => false],
+    cs_parse_hello(200, json_encode(['ok' => true, 'app' => 'carolsync', 'name' => 'show-pc', 'version' => '0.4.0'])));
+same('hello while unhealthy still counts', true,
+    cs_parse_hello(503, json_encode(['app' => 'carolsync', 'name' => 'x', 'version' => '1']))['setup'] === false);
+same('hello in setup mode', true, cs_parse_hello(503, json_encode(['app' => 'carolsync', 'setup' => true]))['setup']);
+check('hello from anything else is null', cs_parse_hello(200, json_encode(['ok' => true])) === null
+    && cs_parse_hello(200, 'not json') === null && cs_parse_hello(404, json_encode(['app' => 'carolsync'])) === null);
+same('hello names are cleaned', 'scriptxscript', cs_parse_hello(200, json_encode(['app' => 'carolsync',
+    'name' => '<script>x</script>']))['name']);
+same('found: only CarolSync, sorted naturally', ['http://192.0.2.9:8020', 'http://192.0.2.10:8020'],
+    array_column(cs_found([
+        'http://192.0.2.10:8020' => [200, json_encode(['app' => 'carolsync'])],
+        'http://192.0.2.11:8020' => [200, json_encode(['ok' => true])],
+        'http://192.0.2.9:8020' => [503, json_encode(['app' => 'carolsync', 'setup' => true])],
+    ]), 'address'));
+
+$calls = [];
+[$pending, $err] = cs_pair_start(fake(['POST /api/pair/request' => [200, ['id' => 'abc', 'poll' => 'secret',
+    'code' => '0421', 'expires_s' => 300]]], $calls), ADDR, 'FPP-Show', 1000);
+same('pair start: the pending request', ['address' => ADDR, 'id' => 'abc', 'poll' => 'secret', 'code' => '0421',
+    'at' => 1000], $pending);
+check('pair start: names this FPP and sends no token', $err === null && $calls[0]['token'] === null
+    && json_decode($calls[0]['body'], true) === ['name' => 'FPP fpp-show']);
+same('pair start: CarolSync refuses', 'Too many connection requests; wait a minute.',
+    cs_pair_start(fake(['POST /api/pair/request' => [429, ['error' => 'Too many connection requests; wait a minute.']]]),
+        ADDR, 'fpp', 1)[1]);
+check('pair start: an old CarolSync says so', strpos(cs_pair_start(fake([]), ADDR, 'fpp', 1)[1], 'too old') !== false);
+check('pair start: unreachable', strpos(cs_pair_start(fake(['POST /api/pair/request' => ['error' => 'timeout']]),
+    ADDR, 'fpp', 1)[1], 'did not answer') !== false);
+check('pair start: a bad code is refused', cs_pair_start(fake(['POST /api/pair/request' => [200, ['id' => 'a',
+    'poll' => 'b', 'code' => '<b>']]]), ADDR, 'fpp', 1)[0] === null);
+
+$p = ['address' => ADDR, 'id' => 'abc', 'poll' => 'secret', 'code' => '0421', 'at' => 1000];
+same('poll: waiting', 'waiting', cs_pair_poll(fake(['POST /api/pair/poll' => [200, ['status' => 'waiting']]]), $p)['status']);
+same('poll: allowed hands over the key', ['status' => 'allowed', 'token' => FAKE_TOKEN],
+    cs_pair_poll(fake(['POST /api/pair/poll' => [200, ['status' => 'allowed', 'token' => FAKE_TOKEN]]]), $p));
+same('poll: a short key is refused', 'error',
+    cs_pair_poll(fake(['POST /api/pair/poll' => [200, ['status' => 'allowed', 'token' => 'short']]]), $p)['status']);
+same('poll: denied', 'denied', cs_pair_poll(fake(['POST /api/pair/poll' => [200, ['status' => 'denied']]]), $p)['status']);
+same('poll: nonsense', 'error', cs_pair_poll(fake(['POST /api/pair/poll' => [200, ['status' => 'maybe']]]), $p)['status']);
+same('poll: unreachable', 'error', cs_pair_poll(fake(['POST /api/pair/poll' => ['error' => 'x']]), $p)['status']);
+
+$dir = sys_get_temp_dir() . '/cs-pair-' . bin2hex(random_bytes(4));
+check('pending request saved privately', cs_write_private($dir, cs_pair_path($dir), $p)
+    && (fileperms(cs_pair_path($dir)) & 0777) === 0600);
+same('pending request loads', $p, cs_load_pair($dir, 1000 + CS_PAIR_TTL_S));
+check('pending request expires', cs_load_pair($dir, 1001 + CS_PAIR_TTL_S) === null);
+cs_clear_pair($dir);
+check('pending request cleared', cs_load_pair($dir, 1000) === null);
+file_put_contents(cs_pair_path($dir), '{"address": 1}');
+check('a corrupt pending file is ignored', cs_load_pair($dir, 1000) === null);
+cs_clear_pair($dir);
+@rmdir($dir);
+
 echo "$count checks, $failures failed\n";
 exit($failures ? 1 : 0);

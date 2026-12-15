@@ -382,7 +382,114 @@
     dirty();
   }
 
+  // ---- Connect: find CarolSync, ask it, and wait for Allow there ----
+
+  var PAIR_POLL_MS = 2000;
+  var pairTimer = null;
+
+  function pairError(e) {
+    if (!showUntrusted(e)) setText('cs-pair-error', e.message);
+  }
+
+  function stopPairing() {
+    clearTimeout(pairTimer);
+    pairTimer = null;
+    $('cs-pairing').hidden = true;
+    $('cs-find').disabled = false;
+    $('cs-pair-typed').disabled = false;
+    document.querySelectorAll('#cs-found button').forEach(function (b) { b.disabled = false; });
+  }
+
+  function pollPairing() {
+    request('POST', 'pair-poll', {}).then(function (r) {
+      if (r.status === 'allowed') {
+        stopPairing();
+        $('cs-found').replaceChildren();
+        setText('cs-find-status', '');
+        $('cs-paired').hidden = false;
+        result('Connected to ' + r.address + '.', true);
+        return request('GET', 'setup').then(applySetup).then(loadDebug);
+      }
+      if (r.status === 'denied' || r.status === 'expired') {
+        stopPairing();
+        setText('cs-pair-error', r.status === 'denied' ? 'CarolSync said no. Press Connect to ask again.'
+          : 'The code expired. Press Connect to get a new one.');
+        return;
+      }
+      setText('cs-pair-wait', r.status === 'error' ? 'Still waiting (' + r.error + ')…' : 'Waiting for you to allow it…');
+      pairTimer = setTimeout(pollPairing, PAIR_POLL_MS);
+    }).catch(function (e) { stopPairing(); pairError(e); });
+  }
+
+  function connect(address) {
+    setText('cs-pair-error', '');
+    $('cs-paired').hidden = true;
+    $('cs-find').disabled = true;
+    $('cs-pair-typed').disabled = true;
+    document.querySelectorAll('#cs-found button').forEach(function (b) { b.disabled = true; });
+    request('POST', 'pair', { address: address }).then(function (r) {
+      setText('cs-pair-code', r.code);
+      var link = $('cs-pair-link');
+      link.href = r.address + '/';
+      link.textContent = 'CarolSync (' + r.address + ')';
+      setText('cs-pair-wait', 'Waiting for you to allow it…');
+      $('cs-pairing').hidden = false;
+      pairTimer = setTimeout(pollPairing, PAIR_POLL_MS);
+    }).catch(function (e) { stopPairing(); pairError(e); });
+  }
+
+  function renderFound(r) {
+    var list = $('cs-found');
+    list.replaceChildren();
+    r.found.forEach(function (s) {
+      var li = el('li', 'list-group-item cs-found-item');
+      var text = el('div');
+      text.appendChild(el('strong', null, s.name || s.address));
+      text.appendChild(el('div', 'cs-help', s.address + (s.version ? ' · version ' + s.version : '')));
+      li.appendChild(text);
+      if (s.setup) {
+        li.appendChild(el('span', 'cs-help', 'Not set up yet: open ' + s.address + ' to finish its setup first.'));
+      } else if (r.connected === s.address) {
+        li.appendChild(el('span', 'badge bg-success', 'Connected'));
+      } else {
+        var b = el('button', 'btn btn-sm btn-success', 'Connect');
+        b.type = 'button';
+        b.addEventListener('click', function () { connect(s.address); });
+        li.appendChild(b);
+      }
+      list.appendChild(li);
+    });
+    if (!r.found.length) {
+      setText('cs-find-status', r.networks.length
+        ? 'No CarolSync found on ' + r.networks.map(function (ip) { return ip.replace(/\.\d+$/, '.0/24'); }).join(', ')
+          + '. Type its address below.'
+        : 'This FPP has no local network address to look on. Type the address below.');
+    } else {
+      setText('cs-find-status', r.found.length === 1 ? 'Found 1.' : 'Found ' + r.found.length + '.');
+    }
+  }
+
+  function startConnect() {
+    $('cs-find').addEventListener('click', function () {
+      $('cs-find').disabled = true;
+      setText('cs-pair-error', '');
+      setText('cs-find-status', 'Looking on your network…');
+      request('POST', 'find', {}).then(renderFound)
+        .catch(function (e) { setText('cs-find-status', ''); pairError(e); })
+        .then(function () { if (!pairTimer) $('cs-find').disabled = false; });
+    });
+    $('cs-pair-typed').addEventListener('click', function () { connect($('cs-pair-address').value); });
+    $('cs-pair-address').addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter') { ev.preventDefault(); connect($('cs-pair-address').value); }
+    });
+    $('cs-pair-cancel').addEventListener('click', function () {
+      stopPairing();
+      request('POST', 'pair-cancel', {}).catch(function () {});
+    });
+  }
+
   function startSetup() {
+    startConnect();
     request('GET', 'setup').then(applySetup).catch(function (e) {
       if (!showUntrusted(e)) setText('cs-form-error', e.message);
     });
