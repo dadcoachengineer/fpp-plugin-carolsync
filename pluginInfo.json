@@ -20,7 +20,7 @@
       "Stores the sidecar address, access token and trusted host names in plugindata/fpp-plugin-carolsync/connection.json (mode 0600)"
     ],
     "closedCode": false,
-    "other": ""
+    "other": "Reads After Hours Music's settings (plugindata/fpp-after-hours-config.json and the stream it plays now) to check that it plays CarolSync's stream, and may look up that stream's host name on your network to compare it. Never changes them."
   },
   "versions": [
     {

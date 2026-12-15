@@ -5,12 +5,17 @@ which lip-syncs singing-face props to the vocals of a live radio stream. The plu
 CarolSync sidecar is doing from inside FPP and passes the live sync control through. It does not drive
 the faces: the sidecar, on another machine with a GPU, still writes the pixel overlays.
 
+FPP plays CarolSync's audio through the [After Hours Music](https://github.com/jcrossbdn/fpp-after-hours)
+plugin, so install that too. This plugin reads After Hours' settings to check that it plays CarolSync's
+stream first, and never changes them.
+
 Status: draft. Not yet listed in FPP's Plugin Manager.
 
 ## Pages
 
 - **Status/Control > CarolSync**: the state (Live, Idle, Degraded, Unreachable, Token rejected, Not
-  set up), a Health list with the fix for each problem, each prop as it looks in your show (its
+  set up), a Health list with the fix for each problem (including whether FPP's After Hours Music
+  plugin will play CarolSync's stream), each prop as it looks in your show (its
   real pixels on its xLights model, five times a second), each prop's voice and whether it is
   singing now, the live sync offset (+10 / -10 ms, back to config), and an About table.
 - **Content Setup > CarolSync**: Connect (find CarolSync on your network and connect with a code),

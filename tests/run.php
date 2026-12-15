@@ -386,5 +386,87 @@ check('troubleshooting: Token rejected points to Connect, not to pasting CAROLSY
     preg_match('#<td>Token rejected</td><td>[^\n]*Connect to CarolSync#', $setup) === 1
     && strpos($setup, 'Paste the new value') === false);
 
+// ---- After Hours: warn when it will not play CarolSync's stream (#9) ----
+$stream = ['stream' => ['host' => null, 'port' => 8010, 'mount' => '/carolsync.mp3']];
+$want = 'http://sidecar.test:8010/carolsync.mp3';
+$noDns = fn($h) => $h;                                  // gethostbyname's answer for a name it cannot resolve
+$ah = fn(array $streams, string $playing = '', array $cfg = []) =>
+    ['installed' => true, 'config' => $cfg + ['activeSource' => 'internet', 'streams' => $streams], 'playing' => $playing];
+$ahHealth = function (?array $ahState, array $snapOver = [], ?callable $resolve = null) use ($stream, $noDns) {
+    $r = cs_fetch(fake(routes(array_replace_recursive($stream, $snapOver))), ADDR, FAKE_TOKEN);
+    $r['after_hours'] = $ahState;
+    $r['resolve'] = $resolve ?? $noDns;
+    return array_values(array_filter(cs_health($r), fn($h) => strpos($h['message'] . $h['fix'], 'After Hours') !== false));
+};
+$mine = ['url' => $want, 'active' => 'true', 'priority' => 1, 'volume' => 100, 'uid' => 1];
+$station = ['url' => 'http://radio.example/live.mp3', 'active' => 'true', 'priority' => 2, 'volume' => 100, 'uid' => 2];
+
+same('after hours: set up right, nothing to say', [], $ahHealth($ah(['CarolSync' => $mine, 'Station' => $station], $want)));
+same('after hours: not read (older FPP page), nothing to say', [], $ahHealth(null));
+$h = $ahHealth(['installed' => false, 'config' => null, 'playing' => '']);
+check('after hours: not installed', count($h) === 1 && strpos($h[0]['message'], 'not installed') !== false
+    && strpos($h[0]['fix'], $want) !== false);
+$closed = ['gate' => ['open' => false]];
+$h = $ahHealth($ah([]), $closed);
+check('after hours: no stream for CarolSync', count($h) === 1 && strpos($h[0]['fix'], "add $want") !== false);
+$h = $ahHealth($ah(['CarolSync' => ['active' => 'false'] + $mine]), $closed);
+check('after hours: CarolSync stream turned off', count($h) === 1 && strpos($h[0]['message'], 'turned off') !== false);
+$h = $ahHealth($ah(['CarolSync' => ['active' => 1] + $mine]));
+same('after hours: active as integer 1 counts as on', 0, count(array_filter($h, fn($x) => strpos($x['message'], 'no stream') !== false || strpos($x['message'], 'turned off') !== false)));
+$h = $ahHealth($ah(['CarolSync' => ['priority' => 3] + $mine, 'Station' => $station], 'http://radio.example/live.mp3'));
+check('after hours: the station outranks CarolSync', strpos($h[0]['message'], 'plays "Station" before') !== false);
+check('after hours: playing the station while the gate is open', ($h[1]['level'] ?? '') === 'error'
+    && strpos($h[1]['message'], 'playing "Station"') !== false);
+$h = $ahHealth($ah(['CarolSync' => $mine, 'Station' => ['priority' => 1] + $station]));
+check('after hours: tie is random', strpos($h[0]['message'] ?? '', 'at random') !== false);
+$h = $ahHealth($ah(['CarolSync' => $mine, 'Station' => ['active' => 'false', 'priority' => 0] + $station]));
+check('after hours: a turned-off stream does not outrank', !array_filter($h, fn($x) => strpos($x['message'], 'before') !== false));
+$h = $ahHealth($ah(['CarolSync' => $mine]));
+check('after hours: playlist plays, After Hours does not', count($h) === 1
+    && strpos($h[0]['fix'], 'FPP After Hours Plugin - Start') !== false);
+same('after hours: gate closed, not playing is fine', [], $ahHealth($ah(['CarolSync' => $mine]), ['gate' => ['open' => false]]));
+$h = $ahHealth($ah(['CarolSync' => $mine, 'Station' => $station], 'http://radio.example/live.mp3'));
+check('after hours: fell back to the next stream', count($h) === 1 && strpos($h[0]['fix'], 'did not answer') !== false);
+$h = $ahHealth($ah(['CarolSync' => $mine], '', ['activeSource' => 'local']));
+check('after hours: local music files', count($h) === 1 && strpos($h[0]['message'], 'music files') !== false);
+same('after hours: an older sidecar without stream info gets no stream checks', [],
+    $ahHealth($ah([]), ['stream' => null]));
+check('after hours: not installed still warns for an older sidecar', count($ahHealth(['installed' => false,
+    'config' => null, 'playing' => ''], ['stream' => null])) === 1);
+
+// matching: port and path must agree; the host by name, by address, or unknown
+$t = cs_stream_target(snap($stream), ADDR);
+same('stream target from the connected address', ['sidecar.test', 8010, '/carolsync.mp3'], $t);
+same('stream target from a remote Icecast host', ['ice.example', 8000, '/x.mp3'],
+    cs_stream_target(snap(['stream' => ['host' => 'ice.example', 'port' => 8000, 'mount' => '/x.mp3']]), ADDR));
+same('stream target missing', null, cs_stream_target(snap(), ADDR));
+$dns = fn($h) => ['sidecar.test' => '192.0.2.10', '192.0.2.10' => '192.0.2.10', 'other.test' => '192.0.2.20'][$h] ?? $h;
+check('match: same name, any case', cs_is_stream('http://SIDECAR.test:8010/carolsync.mp3', $t, $dns));
+check('match: the address for the name', cs_is_stream('http://192.0.2.10:8010/carolsync.mp3', $t, $dns));
+check('no match: another host', !cs_is_stream('http://other.test:8010/carolsync.mp3', $t, $dns));
+check('match: a name that does not resolve is not flagged', cs_is_stream('http://nowhere.test:8010/carolsync.mp3', $t, $dns));
+check('no match: another port', !cs_is_stream('http://sidecar.test:8000/carolsync.mp3', $t, $dns));
+check('no match: another path', !cs_is_stream('http://sidecar.test:8010/interstitial.mp3', $t, $dns));
+check('no match: default port 80', !cs_is_stream('http://sidecar.test/carolsync.mp3', $t, $dns));
+check('no match: garbage', !cs_is_stream('not a url', $t, $dns));
+
+// reading After Hours' files
+$media = sys_get_temp_dir() . '/cs-ah-' . bin2hex(random_bytes(4));
+$plugins = "$media/plugins";
+mkdir("$media/plugindata", 0700, true);
+same('read: nothing installed', ['installed' => false, 'config' => null, 'playing' => ''], cs_after_hours_read($media, $plugins));
+mkdir("$plugins/fpp-after-hours", 0700, true);
+file_put_contents("$media/plugindata/fpp-after-hours-config.json", json_encode(['streams' => ['CarolSync' => $mine]]));
+file_put_contents("$media/plugindata/fpp-after-hours-musicHost", "$want\n");
+same('read: installed, config and what plays', ['installed' => true, 'config' => ['streams' => ['CarolSync' => $mine]],
+    'playing' => $want], cs_after_hours_read($media, $plugins));
+file_put_contents("$media/plugindata/fpp-after-hours-config.json", '{not json');
+same('read: a broken config is null', null, cs_after_hours_read($media, $plugins)['config']);
+array_map('unlink', glob("$media/plugindata/*"));
+rmdir("$media/plugindata");
+rmdir("$plugins/fpp-after-hours");
+rmdir($plugins);
+rmdir($media);
+
 echo "$count checks, $failures failed\n";
 exit($failures ? 1 : 0);

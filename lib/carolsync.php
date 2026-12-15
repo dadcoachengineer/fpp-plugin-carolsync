@@ -292,7 +292,7 @@ function cs_call(callable $http, string $address, ?string $token, string $method
 /** What the pages need, in one round: /status, then /healthz and /api/sync if it answered. */
 function cs_fetch(callable $http, ?string $address, ?string $token): array
 {
-    $r = ['configured' => $address !== null && $token !== null];
+    $r = ['configured' => $address !== null && $token !== null, 'address' => $address];
     if (!$r['configured']) {
         return $r;
     }
@@ -494,7 +494,162 @@ function cs_health(array $r): array
             $add('warning', 'The sync offset leaves the separator too little time.', 'Raise sync.delay_ms or lower the offset.');
         }
     }
+    foreach (cs_after_hours_health($r['after_hours'] ?? null, $snap, (string)($r['address'] ?? ''),
+                 $r['resolve'] ?? 'gethostbyname') as [$level, $message, $fix]) {
+        $add($level, $message, $fix);
+    }
     return $h;
+}
+
+// ---- After Hours Music: the FPP plugin that plays CarolSync's stream. Read here, never changed. ----
+
+const CS_AH_PLUGIN = 'fpp-after-hours';
+
+/** After Hours' saved settings and the address it plays now, from its files: installed (bool),
+ * config (array or null), playing (URL, '' when stopped). */
+function cs_after_hours_read(string $mediaDir, string $pluginDir): array
+{
+    $data = rtrim($mediaDir, '/') . '/plugindata/' . CS_AH_PLUGIN;
+    $raw = @file_get_contents($data . '-config.json', false, null, 0, CS_MAX_BODY);
+    $config = is_string($raw) ? json_decode($raw, true) : null;
+    $playing = @file_get_contents($data . '-musicHost', false, null, 0, 4096);
+    return [
+        'installed' => is_dir(rtrim($pluginDir, '/') . '/' . CS_AH_PLUGIN),
+        'config' => is_array($config) ? $config : null,
+        'playing' => is_string($playing) ? trim($playing) : '',
+    ];
+}
+
+/** CarolSync's stream as FPP should play it, [host, port, mount], from the sidecar's status: its
+ * stream host, or else the host CarolSync was connected at. Null from a sidecar before 0.4.0. */
+function cs_stream_target(array $snap, string $address): ?array
+{
+    $s = $snap['stream'] ?? null;
+    if (!is_array($s) || !is_int($s['port'] ?? null) || !is_string($s['mount'] ?? null)
+        || substr($s['mount'], 0, 1) !== '/') {
+        return null;
+    }
+    $host = is_string($s['host'] ?? null) && $s['host'] !== '' ? $s['host'] : parse_url($address, PHP_URL_HOST);
+    if (!is_string($host) || $host === '') {
+        return null;
+    }
+    return [strtolower(trim($host, '[]')), $s['port'], $s['mount']];
+}
+
+function cs_stream_url(array $t): string
+{
+    $host = strpos($t[0], ':') !== false ? '[' . $t[0] . ']' : $t[0];
+    return 'http://' . $host . ':' . $t[1] . $t[2];
+}
+
+/** Whether url is CarolSync's stream: same port and path, and the same host by name or by address.
+ * When a name does not resolve there is no telling, so it counts as a match (no false warning). */
+function cs_is_stream(string $url, array $t, callable $resolve): bool
+{
+    $p = parse_url(trim($url));
+    if (!is_array($p)) {
+        return false;
+    }
+    $scheme = strtolower($p['scheme'] ?? '');
+    $port = $p['port'] ?? ($scheme === 'http' ? 80 : ($scheme === 'https' ? 443 : null));
+    if ($port !== $t[1] || ($p['path'] ?? '') !== $t[2]) {
+        return false;
+    }
+    $host = strtolower(trim($p['host'] ?? '', '[]'));
+    if ($host === $t[0]) {
+        return true;
+    }
+    $a = $resolve($host);
+    $b = $resolve($t[0]);
+    if (!is_string($a) || !is_string($b) || $a === $host || $b === $t[0]) {
+        return true;
+    }
+    return $a === $b;
+}
+
+function cs_ah_active($v): bool
+{
+    return $v === true || $v === 1 || $v === '1' || $v === 'true';
+}
+
+/** After Hours problems, each [level, message, fix]. After Hours plays the reachable active stream
+ * with the lowest priority number, at random among equals, and records the URL it plays. */
+function cs_after_hours_health(?array $ah, array $snap, string $address, callable $resolve): array
+{
+    if ($ah === null) {
+        return [];
+    }
+    $t = cs_stream_target($snap, $address);
+    if (empty($ah['installed'])) {
+        return [['warning', 'After Hours Music is not installed, so FPP has nothing to play CarolSync\'s stream.',
+            'Install After Hours Music from the Plugin Manager and add the stream '
+            . ($t ? cs_stream_url($t) : 'that CarolSync\'s setup wizard shows') . '.']];
+    }
+    if ($t === null) {
+        return [];
+    }
+    $want = cs_stream_url($t);
+    $cfg = is_array($ah['config'] ?? null) ? $ah['config'] : [];
+    if (($cfg['activeSource'] ?? 'internet') !== 'internet') {
+        return [['warning', 'After Hours is set to play its own music files, not a stream.',
+            "In After Hours, switch to internet streams and add $want."]];
+    }
+    $mine = null;
+    $off = false;
+    $others = [];
+    $names = [];
+    foreach (is_array($cfg['streams'] ?? null) ? $cfg['streams'] : [] as $name => $s) {
+        if (!is_array($s) || !is_string($s['url'] ?? null)) {
+            continue;
+        }
+        $names[trim($s['url'])] = (string)$name;
+        $active = cs_ah_active($s['active'] ?? false);
+        $prio = is_numeric($s['priority'] ?? null) ? (int)$s['priority'] : PHP_INT_MAX;
+        if (cs_is_stream($s['url'], $t, $resolve)) {
+            $off = $off || !$active;
+            $mine = $active ? min($mine ?? $prio, $prio) : $mine;
+        } elseif ($active) {
+            $others[] = [(string)$name, $prio];
+        }
+    }
+    $out = [];
+    $before = $tied = [];
+    if ($mine === null) {
+        $out[] = $off
+            ? ['warning', 'CarolSync\'s stream is turned off in After Hours.', "In After Hours, turn on $want."]
+            : ['warning', 'After Hours has no stream for CarolSync.', "In After Hours, add $want and turn it on."];
+    } else {
+        $before = array_column(array_filter($others, fn($o) => $o[1] < $mine), 0);
+        $tied = array_column(array_filter($others, fn($o) => $o[1] === $mine), 0);
+        if ($before) {
+            $out[] = ['warning', 'After Hours plays ' . cs_quote_list($before) . ' before CarolSync\'s stream.',
+                'In After Hours, move CarolSync\'s stream to the top, or turn the others off.'];
+        }
+        if ($tied) {
+            $out[] = ['warning', 'After Hours picks at random between CarolSync\'s stream and ' . cs_quote_list($tied) . '.',
+                'In After Hours, move CarolSync\'s stream to the top, or turn the others off.'];
+        }
+    }
+    $g = $snap['gate'] ?? null;
+    if (is_array($g) && !empty($g['enabled']) && !empty($g['open'])) {
+        $now = (string)($ah['playing'] ?? '');
+        if ($now === '') {
+            $out[] = ['warning', 'CarolSync\'s playlist is playing, but After Hours is not.',
+                'Add a Command entry to the playlist: FPP After Hours Plugin - Start.'];
+        } elseif (!cs_is_stream($now, $t, $resolve)) {
+            $what = isset($names[$now]) ? cs_quote_list([$names[$now]]) : 'another stream';
+            $out[] = ['error', "After Hours is playing $what, not CarolSync's stream: the mouths will not match the sound.",
+                $mine !== null && !$before && !$tied
+                    ? 'CarolSync\'s stream did not answer when After Hours started, so it played the next one. Restart the playlist.'
+                    : 'Fix the After Hours order above, then restart the playlist.'];
+        }
+    }
+    return $out;
+}
+
+function cs_quote_list(array $names): string
+{
+    return implode(', ', array_map(fn($n) => '"' . $n . '"', $names));
 }
 
 // ---- what the browser sees ----
