@@ -407,6 +407,12 @@ function cs_state(array $r): array
             'The gate is closed: no playlist in gate.playlists' . cs_playlists_suffix($snap) .
             ' is playing, so the overlays are off.');
     }
+    $other = cs_ah_other_stream($r['after_hours'] ?? null, $snap, (string)($r['address'] ?? ''),
+        $r['resolve'] ?? 'gethostbyname');
+    if ($other !== null) {
+        return $s('degraded', 'Degraded', 'The audience hears another stream.',
+            "After Hours is playing $other, not CarolSync's stream, so the mouths do not match the sound. Health has the fix.");
+    }
     return $s('live', 'Live', 'Singing now.', 'Gate open, audio on time, FPP writes landing.');
 }
 
@@ -597,12 +603,10 @@ function cs_after_hours_health(?array $ah, array $snap, string $address, callabl
     $mine = null;
     $off = false;
     $others = [];
-    $names = [];
     foreach (is_array($cfg['streams'] ?? null) ? $cfg['streams'] : [] as $name => $s) {
         if (!is_array($s) || !is_string($s['url'] ?? null)) {
             continue;
         }
-        $names[trim($s['url'])] = (string)$name;
         $active = cs_ah_active($s['active'] ?? false);
         $prio = is_numeric($s['priority'] ?? null) ? (int)$s['priority'] : PHP_INT_MAX;
         if (cs_is_stream($s['url'], $t, $resolve)) {
@@ -637,7 +641,7 @@ function cs_after_hours_health(?array $ah, array $snap, string $address, callabl
             $out[] = ['warning', 'CarolSync\'s playlist is playing, but After Hours is not.',
                 'Add a Command entry to the playlist: FPP After Hours Plugin - Start.'];
         } elseif (!cs_is_stream($now, $t, $resolve)) {
-            $what = isset($names[$now]) ? cs_quote_list([$names[$now]]) : 'another stream';
+            $what = cs_ah_other_stream($ah, $snap, $address, $resolve) ?? 'another stream';
             $out[] = ['error', "After Hours is playing $what, not CarolSync's stream: the mouths will not match the sound.",
                 $mine !== null && !$before && !$tied
                     ? 'CarolSync\'s stream did not answer when After Hours started, so it played the next one. Restart the playlist.'
@@ -645,6 +649,28 @@ function cs_after_hours_health(?array $ah, array $snap, string $address, callabl
         }
     }
     return $out;
+}
+
+/** While CarolSync's playlist plays and After Hours plays another address: that stream's name in
+ * quotes, or "another stream". Null otherwise, and for a sidecar that does not report its stream. */
+function cs_ah_other_stream(?array $ah, array $snap, string $address, callable $resolve): ?string
+{
+    $g = $snap['gate'] ?? null;
+    if ($ah === null || empty($ah['installed']) || !is_array($g) || empty($g['enabled']) || empty($g['open'])) {
+        return null;
+    }
+    $t = cs_stream_target($snap, $address);
+    $now = (string)($ah['playing'] ?? '');
+    if ($t === null || $now === '' || cs_is_stream($now, $t, $resolve)) {
+        return null;
+    }
+    $streams = $ah['config']['streams'] ?? null;
+    foreach (is_array($streams) ? $streams : [] as $name => $st) {
+        if (is_array($st) && is_string($st['url'] ?? null) && trim($st['url']) === $now) {
+            return cs_quote_list([(string)$name]);
+        }
+    }
+    return 'another stream';
 }
 
 function cs_quote_list(array $names): string
