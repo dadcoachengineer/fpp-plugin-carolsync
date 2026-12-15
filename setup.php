@@ -76,7 +76,7 @@
         <input type="password" class="form-control" id="cs-token" name="token" autocomplete="off" spellcheck="false"
                aria-describedby="cs-token-help">
         <p class="cs-help" id="cs-token-help"><span id="cs-token-saved" hidden>A key is saved; leave this empty to keep it.
-          </span>CarolSync's access code (the one its setup showed, in <code>config/token</code>, or
+          </span>CarolSync's access code (on the Sign-in card of its web page, or
           <code>CAROLSYNC_TOKEN</code> in its .env). It stays on this FPP and is never shown again; a new address always
           needs it typed again.</p>
         <button type="button" class="btn btn-link btn-sm cs-inline" id="cs-forget" hidden>Forget the saved token</button>
