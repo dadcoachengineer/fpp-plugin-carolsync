@@ -1,0 +1,386 @@
+// CarolSync FPP plugin pages. FPP includes this on every page of the plugin; it acts only where it
+// finds its own root element. Everything shown comes from /api/plugin/fpp-plugin-carolsync/ and is
+// written with textContent, never as HTML.
+(function () {
+  'use strict';
+
+  var API = '/api/plugin/fpp-plugin-carolsync/';
+  var POLL_MS = 1000;
+  var GLYPHS = { not_set_up: '○', unreachable: '✕', token_rejected: '✕', degraded: '!', idle: '–', live: '●' };
+  var LEVEL_GLYPHS = { error: '✕', warning: '!', info: 'i' };
+  var VOICE_TEXT = { low: 'low', high: 'high', any: 'any (sings with all)', all: 'all (no split)' };
+
+  function $(id) { return document.getElementById(id); }
+
+  function setText(id, text) {
+    var el = typeof id === 'string' ? $(id) : id;
+    if (el) el.textContent = text == null ? '' : String(text);
+  }
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = String(text);
+    return e;
+  }
+
+  function ApiError(message, data) { this.message = message; this.data = data || {}; }
+
+  function request(method, path, body) {
+    var opts = { method: method, headers: { Accept: 'application/json' }, credentials: 'same-origin' };
+    if (body !== undefined) {
+      opts.headers['Content-Type'] = 'application/json';
+      opts.body = JSON.stringify(body);
+    }
+    return fetch(API + path, opts).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        if (!res.ok) throw new ApiError(data.error || 'FPP answered HTTP ' + res.status, data);
+        return data;
+      });
+    });
+  }
+
+  // A refusal because FPP was opened under a name CarolSync does not trust yet: say so once, with
+  // a link to approve it from FPP's own IP address.
+  function showUntrusted(err) {
+    var box = $('cs-untrusted');
+    if (!box || !err || !err.data || err.data.code !== 'untrusted_host') return false;
+    setText('cs-untrusted-title', 'FPP was opened as ' + err.data.host + ', which CarolSync does not trust yet.');
+    var link = $('cs-untrusted-link');
+    link.hidden = !err.data.approve_url;
+    if (err.data.approve_url) link.href = err.data.approve_url;
+    box.hidden = false;
+    return true;
+  }
+
+  function fmtMs(ms) { return ms == null ? '-' : Math.round(ms).toLocaleString('en-US') + ' ms'; }
+  function fmtPct(p) { return p == null ? '-' : (Math.round(p * 10) / 10) + '%'; }
+  function fmtS(s) { return s == null ? '-' : (Math.round(s * 10) / 10).toFixed(1) + ' s'; }
+  function fmtUptime(s) {
+    if (s == null) return '-';
+    var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+    return h ? h + ' h ' + m + ' min' : m ? m + ' min' : Math.round(s) + ' s';
+  }
+
+  function showState(state) {
+    $('cs-state').setAttribute('data-state', state.key);
+    setText('cs-glyph', GLYPHS[state.key] || '?');
+    setText('cs-label', state.label);
+    setText('cs-headline', state.headline);
+    setText('cs-body', state.body);
+  }
+
+  // ---- status page ----
+
+  function renderHealth(items) {
+    var body = $('cs-health');
+    body.replaceChildren();
+    (items || []).forEach(function (h) {
+      var tr = el('tr');
+      tr.setAttribute('data-level', h.level);
+      var icon = el('td', 'cs-col-icon');
+      var glyph = el('span', 'cs-level', LEVEL_GLYPHS[h.level] || '?');
+      glyph.setAttribute('role', 'img');
+      glyph.setAttribute('aria-label', h.level);
+      icon.appendChild(glyph);
+      tr.appendChild(icon);
+      tr.appendChild(el('td', null, h.message));
+      tr.appendChild(el('td', 'cs-muted', h.fix));
+      body.appendChild(tr);
+    });
+    var any = items && items.length;
+    $('cs-health-wrap').hidden = !any;
+    $('cs-health-ok').hidden = !!any;
+  }
+
+  // Rows kept across polls and updated in place, so the meters animate and assistive technology
+  // does not lose its place every second.
+  var rows = new Map();
+
+  function propRow(name) {
+    var tr = el('tr');
+    var meter = el('div', 'cs-meter');
+    meter.setAttribute('role', 'meter');
+    meter.setAttribute('aria-label', name + ' mouth openness');
+    meter.setAttribute('aria-valuemin', '0');
+    meter.setAttribute('aria-valuemax', '1');
+    var fill = el('span');
+    meter.appendChild(fill);
+    var shape = el('span', 'cs-shape');
+    var mouth = el('td', 'cs-col-mouth');
+    mouth.appendChild(meter);
+    mouth.appendChild(shape);
+    var voice = el('td');
+    var now = el('td');
+    tr.appendChild(el('th', null, name));
+    tr.firstChild.setAttribute('scope', 'row');
+    tr.appendChild(voice);
+    tr.appendChild(now);
+    tr.appendChild(mouth);
+    return { tr: tr, voice: voice, now: now, meter: meter, fill: fill, shape: shape };
+  }
+
+  function renderProps(props) {
+    var body = $('cs-props');
+    var seen = new Set();
+    props.forEach(function (p) {
+      var r = rows.get(p.name);
+      if (!r) { r = propRow(p.name); rows.set(p.name, r); }
+      seen.add(p.name);
+      var open = typeof p.openness === 'number' ? Math.max(0, Math.min(1, p.openness)) : 0;
+      setText(r.voice, p.voice ? VOICE_TEXT[p.voice] || p.voice : '-');
+      var nowText = !p.lit ? 'dark' : p.singing === true ? 'singing' : p.singing === false ? 'waiting' : '-';
+      r.now.replaceChildren(el('span', 'badge cs-now cs-now-' + nowText, nowText));
+      r.meter.setAttribute('aria-valuenow', open.toFixed(2));
+      r.fill.style.width = (open * 100).toFixed(0) + '%';
+      setText(r.shape, (p.shape || 'rest') + ' ' + open.toFixed(2));
+      body.appendChild(r.tr);                  // appends new rows and keeps the sidecar's order
+    });
+    rows.forEach(function (r, name) {
+      if (!seen.has(name)) { r.tr.remove(); rows.delete(name); }
+    });
+  }
+
+  function renderAbout(sc) {
+    var dl = $('cs-about');
+    var pairs = [
+      ['Sidecar', sc.version || '-'],
+      ['Mode', sc.mode || '-'],
+      ['Uptime', fmtUptime(sc.uptime_s)],
+      ['Now playing', sc.now_playing || '-'],
+      ['Gate', sc.gate_open == null ? '-' : (sc.gate_open ? 'open' : 'closed') +
+        (sc.gate_playlists && sc.gate_playlists.length ? ' · ' + sc.gate_playlists.join(', ') : '')],
+      ['Analysis on time', fmtPct(sc.hit_pct)],
+      ['Analysis backlog', fmtS(sc.backlog_s)],
+      ['FPP write, p95', sc.write_ms_p95 == null ? '-' : sc.write_ms_p95 + ' ms'],
+      ['FPP write errors', sc.fpp_errors == null ? '-' : sc.fpp_errors],
+      ['Relocks', sc.relocks == null ? '-' : sc.relocks]
+    ];
+    var frag = document.createDocumentFragment();
+    pairs.forEach(function (p) { frag.appendChild(el('dt', null, p[0])); frag.appendChild(el('dd', null, p[1])); });
+    dl.replaceChildren(frag);
+  }
+
+  var current = { sync: null, busy: false };
+
+  function renderStatus(view) {
+    $('cs-untrusted').hidden = true;
+    showState(view.state);
+    renderHealth(view.health);
+    setText('cs-updated', 'Updated ' + new Date().toLocaleTimeString());
+    var sc = view.sidecar;
+    $('cs-about-section').hidden = !sc;
+    if (sc) renderAbout(sc);
+    $('cs-props-section').hidden = !(view.props && view.props.length);
+    if (view.props) renderProps(view.props);
+    setText('cs-singers', sc && sc.singers ? 'leading now: ' + sc.singers : '');
+    var sync = view.sync;
+    $('cs-sync-section').hidden = !sync;
+    current.sync = sync || null;
+    if (sync) {
+      setText('cs-offset', fmtMs(sync.face_offset_ms));
+      setText('cs-offset-source', sync.source === 'web'
+        ? 'set here · config.yaml says ' + fmtMs(sync.config_face_offset_ms)
+        : 'from config.yaml');
+      $('cs-sync-reset').hidden = sync.source !== 'web';
+    }
+  }
+
+  function setOffset(ms) {
+    if (current.busy) return;
+    current.busy = true;
+    setText('cs-sync-error', '');
+    request('PUT', 'sync', { face_offset_ms: ms })
+      .then(renderStatus)
+      .catch(function (e) { if (!showUntrusted(e)) setText('cs-sync-error', e.message); })
+      .then(function () { current.busy = false; });
+  }
+
+  function startStatus() {
+    document.querySelectorAll('#cs-sync-section [data-step]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var s = current.sync;
+        if (!s || s.face_offset_ms == null) return;
+        var next = s.face_offset_ms + Number(btn.getAttribute('data-step'));
+        setOffset(Math.max(s.min_ms || 0, Math.min(s.max_ms == null ? next : s.max_ms, next)));
+      });
+    });
+    $('cs-sync-reset').addEventListener('click', function () {
+      if (current.sync && current.sync.config_face_offset_ms != null) setOffset(current.sync.config_face_offset_ms);
+    });
+
+    request('GET', 'setup').then(function (s) {
+      var link = $('cs-open-ui');
+      if (s.address) { link.href = s.address + '/'; link.hidden = false; }
+    }).catch(function () { /* the status poll reports refusals */ });
+
+    var timer = null, stopped = false;
+    function tick() {
+      timer = null;
+      if (stopped || document.visibilityState === 'hidden') return;
+      request('GET', 'status')
+        .then(renderStatus)
+        .catch(function (e) {
+          if (showUntrusted(e)) { stopped = true; return; }
+          showState({ key: 'unreachable', label: 'No answer', headline: 'FPP did not answer.', body: e.message });
+        })
+        .then(function () { if (!timer && !stopped) timer = setTimeout(tick, POLL_MS); });
+    }
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible' && !timer) tick();
+    });
+    $('cs-refresh').addEventListener('click', function () {
+      if (timer) { clearTimeout(timer); timer = null; }
+      stopped = false;
+      tick();
+    });
+    tick();
+  }
+
+  // ---- setup page ----
+
+  var saved = { address: '', tokenSaved: false, hostPrivate: false };
+
+  function loadDebug() {
+    request('GET', 'debug')
+      .then(function (d) { setText('cs-debug', d.text); })
+      .catch(function (e) { setText('cs-debug', showUntrusted(e) ? '' : 'Could not load: ' + e.message); });
+  }
+
+  function result(text, ok) {
+    var r = $('cs-result');
+    r.textContent = text || '';
+    r.setAttribute('data-ok', ok === true ? '1' : ok === false ? '0' : '');
+  }
+
+  function describe(view) {
+    var k = view.state.key;
+    if (k === 'live' || k === 'idle' || k === 'degraded') {
+      return ['Connected to CarolSync ' + ((view.sidecar && view.sidecar.version) || '') + ' · ' + view.state.label, true];
+    }
+    return [view.state.label + ': ' + view.state.body, false];
+  }
+
+  function dirty() {
+    var a = $('cs-address').value.trim(), t = $('cs-token').value;
+    $('cs-save').disabled = !(t !== '' || (a !== '' && a !== saved.address));
+  }
+
+  function renderNames(s) {
+    var list = $('cs-names');
+    list.replaceChildren();
+    s.trusted_hosts.forEach(function (name) {
+      var li = el('li', 'list-group-item cs-name');
+      li.appendChild(el('span', null, name));
+      var rm = el('button', 'btn btn-sm btn-link text-danger', 'Remove');
+      rm.type = 'button';
+      rm.setAttribute('aria-label', 'Remove ' + name);
+      rm.addEventListener('click', function () {
+        request('POST', 'untrust', { host: name }).then(applySetup).catch(namesError);
+      });
+      li.appendChild(rm);
+      list.appendChild(li);
+    });
+    list.hidden = !s.trusted_hosts.length;
+    $('cs-add-name-row').hidden = !s.host_private;
+    $('cs-names-locked').hidden = s.host_private;
+  }
+
+  function namesError(e) { setText('cs-names-error', e.message); }
+
+  function applySetup(s) {
+    saved = { address: s.address || '', tokenSaved: s.token_saved, hostPrivate: s.host_private };
+    if (s.address && !$('cs-address').value) $('cs-address').value = s.address;
+    $('cs-token-saved').hidden = !s.token_saved;
+    $('cs-forget').hidden = !s.token_saved;
+    setText('cs-names-error', '');
+    renderNames(s);
+    var want = new URLSearchParams(location.search).get('trust');
+    var box = $('cs-approve');
+    box.hidden = !(want && s.host_private && s.trusted_hosts.indexOf(want.toLowerCase()) < 0);
+    setText('cs-approve-name', want || '');
+    dirty();
+  }
+
+  function startSetup() {
+    request('GET', 'setup').then(applySetup).catch(function (e) {
+      if (!showUntrusted(e)) setText('cs-form-error', e.message);
+    });
+    request('GET', 'status').then(function (v) { var d = describe(v); result(d[0], d[1]); }).catch(function () {});
+    loadDebug();
+
+    $('cs-address').addEventListener('input', dirty);
+    $('cs-token').addEventListener('input', dirty);
+
+    $('cs-form').addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var save = ev.submitter && ev.submitter.id === 'cs-save';
+      var buttons = [$('cs-test'), $('cs-save')];
+      buttons.forEach(function (b) { b.disabled = true; });
+      setText('cs-form-error', '');
+      result(save ? 'Saving…' : 'Testing…');
+      request('POST', save ? 'save' : 'test', { address: $('cs-address').value, token: $('cs-token').value })
+        .then(function (view) {
+          var d = describe(view);
+          result((save ? 'Saved. ' : 'Test: ') + d[0], d[1]);
+          if (save) {
+            $('cs-token').value = '';
+            $('cs-address').value = '';
+            return request('GET', 'setup').then(applySetup).then(loadDebug);
+          }
+        })
+        .catch(function (e) { result(''); if (!showUntrusted(e)) setText('cs-form-error', e.message); })
+        .then(function () { $('cs-test').disabled = false; dirty(); });
+    });
+
+    $('cs-forget').addEventListener('click', function () {
+      request('POST', 'forget', {})
+        .then(function (view) { var d = describe(view); result(d[0], d[1]); return request('GET', 'setup'); })
+        .then(applySetup).then(loadDebug)
+        .catch(function (e) { setText('cs-form-error', e.message); });
+    });
+
+    $('cs-add-name-btn').addEventListener('click', function () {
+      request('POST', 'trust', { host: $('cs-add-name').value })
+        .then(function (s) { $('cs-add-name').value = ''; applySetup(s); })
+        .catch(namesError);
+    });
+
+    $('cs-approve-btn').addEventListener('click', function () {
+      request('POST', 'trust', { host: $('cs-approve-name').textContent })
+        .then(function (s) {
+          applySetup(s);
+          result('Approved. CarolSync now answers when FPP is opened as ' + s.trusted_hosts[s.trusted_hosts.length - 1] + '.', true);
+        })
+        .catch(namesError);
+    });
+
+    $('cs-copy-debug').addEventListener('click', function () {
+      var text = $('cs-debug').textContent;
+      var done = function (label) { setText('cs-copy-label', label); setTimeout(function () { setText('cs-copy-label', 'Copy'); }, 2500); };
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(function () { done('Copied'); }, function () { selectDebug(); done('Press Ctrl+C'); });
+      } else {
+        selectDebug();
+        done('Selected: press Ctrl+C');
+      }
+    });
+  }
+
+  // FPP is usually plain http, where the clipboard API is off: select the text for Ctrl/Cmd+C instead.
+  function selectDebug() {
+    var range = document.createRange();
+    range.selectNodeContents($('cs-debug'));
+    var sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+
+  function start() {
+    if ($('cs-status')) startStatus();
+    if ($('cs-setup')) startSetup();
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+  else start();
+})();

@@ -1,0 +1,34 @@
+{
+  "repoName": "fpp-plugin-carolsync",
+  "name": "CarolSync",
+  "author": "Jason Shearer",
+  "description": "Status, live sync control and setup for a CarolSync sidecar, which lip-syncs singing-face props to live radio vocals. Needs a CarolSync sidecar on another machine.",
+  "homeURL": "https://github.com/dadcoachengineer/carolsync",
+  "srcURL": "https://github.com/dadcoachengineer/fpp-plugin-carolsync.git",
+  "bugURL": "https://github.com/dadcoachengineer/fpp-plugin-carolsync/issues",
+  "allowUpdates": 1,
+  "releaseNotesStyle": "gitHistory",
+  "privacy": {
+    "summary": "Talks only to the CarolSync sidecar at the address you enter, usually on your own network. Nothing goes to the internet.",
+    "sends": [
+      "The saved access token, as a Bearer header, to the sidecar address you enter"
+    ],
+    "collects": [],
+    "sensors": [],
+    "remoteAccess": "none",
+    "systemChanges": [
+      "Stores the sidecar address, access token and trusted host names in plugindata/fpp-plugin-carolsync/connection.json (mode 0600)"
+    ],
+    "closedCode": false,
+    "other": ""
+  },
+  "versions": [
+    {
+      "minFPPVersion": "9.0",
+      "maxFPPVersion": "0",
+      "branch": "main",
+      "sha": ""
+    }
+  ],
+  "dependencies": {}
+}

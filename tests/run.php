@@ -1,0 +1,263 @@
+<?php
+// Tests for lib/carolsync.php. No FPP, no network: the sidecar is a fake HTTP function.
+// Run: php tests/run.php   (exit 1 on any failure)
+
+require_once __DIR__ . '/../lib/carolsync.php';
+
+$failures = 0;
+$count = 0;
+
+function check(string $name, bool $ok, string $detail = ''): void
+{
+    global $failures, $count;
+    $count++;
+    if (!$ok) {
+        $failures++;
+        fwrite(STDERR, "FAIL $name" . ($detail !== '' ? ": $detail" : '') . "\n");
+    }
+}
+
+function same(string $name, $want, $got): void
+{
+    check($name, $want === $got, 'want ' . var_export($want, true) . ', got ' . var_export($got, true));
+}
+
+const FAKE_TOKEN = 'fake-token-for-tests-0123456789';
+const ADDR = 'http://sidecar.test:8020';
+
+function snap(array $over = []): array
+{
+    return array_replace_recursive([
+        'version' => '0.3.1', 'uptime_s' => 12.5, 'mode' => 'demucs',
+        'audio' => ['last_in_age_s' => 0.1, 'last_out_age_s' => 0.1],
+        'analysis' => ['alive' => true, 'backlog_s' => 0.2, 'compute_s' => 0.05],
+        'faces' => ['updates' => 1000, 'window' => ['hit' => 99, 'miss' => 1, 'hit_pct' => 99.0]],
+        'fpp' => ['host' => 'fpp.test', 'errors' => 0, 'write_ms_p50' => 3.0, 'write_ms_p95' => 4.0],
+        'gate' => ['open' => true, 'enabled' => true, 'playlists' => ['CarolSync']],
+        'relocks' => 0,
+        'now_playing' => ['title' => 'Example Song'],
+        'director' => ['mode' => 'singing', 'singers' => 'low'],
+        'props' => ['CS_Prop1' => ['shape' => 'AI', 'openness' => 0.8, 'eyes_closed' => false,
+            'outline_k' => 1.0, 'lit' => true], 'CS_Prop2' => null,
+            'CS_Prop3' => ['shape' => 'E', 'openness' => 0.4, 'eyes_closed' => false, 'outline_k' => 1.0, 'lit' => true]],
+        'voices' => ['CS_Prop1' => 'low', 'CS_Prop2' => 'high', 'CS_Prop3' => 'any'],
+    ], $over);
+}
+
+function healthz(array $failing = []): array
+{
+    $checks = ['audio' => ['ok' => true], 'analyzer' => ['ok' => true], 'fpp' => ['ok' => true]];
+    foreach ($failing as $f) {
+        $checks[$f]['ok'] = false;
+    }
+    return ['ok' => !$failing, 'checks' => $checks];
+}
+
+/** A fake sidecar: routes map "METHOD /path" to [code, body array|string] or ['error' => ...]. */
+function fake(array $routes, ?array &$calls = null): callable
+{
+    $calls = [];
+    return function ($method, $url, $token, $body) use ($routes, &$calls) {
+        $calls[] = compact('method', 'url', 'token', 'body');
+        $r = $routes[$method . ' ' . parse_url($url, PHP_URL_PATH)] ?? [404, ['detail' => 'Not Found']];
+        if (isset($r['error'])) {
+            return [0, '', $r['error']];
+        }
+        return [$r[0], is_string($r[1]) ? $r[1] : json_encode($r[1]), null];
+    };
+}
+
+function sync_body(array $over = []): array
+{
+    return array_merge(['face_offset_ms' => 2000, 'config_face_offset_ms' => 2000, 'source' => 'config',
+        'delay_ms' => 2500, 'separator_latency_ms' => 400, 'budget_ok' => true, 'min_ms' => 0, 'max_ms' => 10000], $over);
+}
+
+function routes(array $snapOver = [], ?array $health = null, ?array $sync = null): array
+{
+    return [
+        'GET /status' => [200, snap($snapOver)],
+        'GET /healthz' => [$health && !$health['ok'] ? 503 : 200, $health ?? healthz()],
+        'GET /api/sync' => [200, $sync ?? sync_body()],
+    ];
+}
+
+function run_view(array $routes): array
+{
+    return cs_view(cs_fetch(fake($routes), ADDR, FAKE_TOKEN));
+}
+
+// ---- address ----
+same('address plain', ['http://gpu.local:8020', null], cs_normalize_address(' http://GPU.local:8020 '));
+same('address adds scheme', ['http://10.0.0.5:8020', null], cs_normalize_address('10.0.0.5:8020'));
+same('address https kept', ['https://cs.example:443', null], cs_normalize_address('https://cs.example:443/'));
+same('address ipv6', ['http://[::1]:8020', null], cs_normalize_address('http://[::1]:8020'));
+same('address keeps hyphens', ['http://gpu-host.local:8020', null], cs_normalize_address('gpu-host.local:8020'));
+foreach (['', '   ', 'http://user:pw@gpu.local:8020', 'http://gpu.local:8020/ui', 'http://gpu.local:8020?x=1',
+             'http://gpu.local:8020#a', 'http://gpu.local:0', 'http://gpu.local:70000', 'http://',
+             'http://host\\path', 'http://<img>', 'http://a"b:80', 'http://a%40b', "http://a\tb", 'http://host:80:90',
+             'http://[::1', 'http://-bad.local', 'http://a..b', 'ftp://gpu.local', 'file:///etc/passwd'] as $bad) {
+    check('address refused: ' . addcslashes($bad, "\t"), cs_normalize_address($bad)[0] === null);
+}
+check('address never keeps another scheme', strpos((string)cs_normalize_address('ftp://gpu.local')[0], 'ftp') === false);
+
+// ---- token ----
+same('token ok', null, cs_token_error(FAKE_TOKEN));
+check('token short', is_string(cs_token_error('short')));
+check('token with space', is_string(cs_token_error('fake token with spaces 123')));
+check('token with newline', is_string(cs_token_error(FAKE_TOKEN . "\n")));
+check('token too long', is_string(cs_token_error(str_repeat('a', CS_TOKEN_MAX + 1))));
+
+// ---- host names ----
+same('host name strips port and case', 'fpp.example.com', cs_host_name('FPP.Example.com:8080'));
+same('host name ipv6', '[fe80::1]', cs_host_name('[FE80::1]:80'));
+same('host name final dot', 'fpp.local', cs_host_name('fpp.local.'));
+foreach (['', 'a_b.local', '[zz::1]', 'a b', '<x>', 'fpp.local/x'] as $bad) {
+    same("host name refused: $bad", null, cs_host_name($bad));
+}
+foreach (['192.0.2.50', '10.0.0.5', '[::1]', '[fe80::1]', 'fpp', 'localhost', 'fpp.local', 'show.lan', 'fpp.home',
+             'fpp.home.arpa', 'fpp.internal', 'fpp.localdomain', 'local'] as $h) {
+    check("private: $h", cs_host_is_private($h));
+}
+foreach (['', 'evil.example', 'fpp.local.evil.com', 'fpp.example.com', '1.2.3.4.evil.com', 'fpp.home.evil.net'] as $h) {
+    check("not private: $h", !cs_host_is_private($h));
+}
+
+// ---- the saved connection ----
+$dir = sys_get_temp_dir() . '/cs-plugin-test-' . bin2hex(random_bytes(4)) . '/plugindata/' . CS_PLUGIN;
+same('empty before saving', cs_empty_conn(), cs_load_conn($dir));
+$conn = ['address' => ADDR, 'token' => FAKE_TOKEN, 'trusted_hosts' => ['fpp.example.com']];
+check('save', cs_save_conn($dir, $conn));
+same('load', $conn, cs_load_conn($dir));
+same('file 0600', '600', substr(sprintf('%o', fileperms(cs_conn_path($dir))), -3));
+same('dir 0700', '700', substr(sprintf('%o', fileperms($dir)), -3));
+same('no temp file left', [], glob(cs_conn_path($dir) . '.*.tmp'));
+file_put_contents(cs_conn_path($dir), json_encode(['address' => 'http://evil/x', 'token' => 'short',
+    'trusted_hosts' => ['ok.example', 'bad host', 7, 'ok.example']]));
+same('load drops invalid fields', ['address' => null, 'token' => null, 'trusted_hosts' => ['ok.example']], cs_load_conn($dir));
+file_put_contents(cs_conn_path($dir), 'not json');
+same('load survives garbage', cs_empty_conn(), cs_load_conn($dir));
+@unlink(cs_conn_path($dir));
+@rmdir($dir);
+
+// ---- request guard (FPP's /api has no auth and answers any origin) ----
+$json = ['CONTENT_TYPE' => 'application/json'];
+$at = fn(string $host, array $more = []) => array_merge(['HTTP_HOST' => $host, 'SERVER_ADDR' => '192.0.2.50', 'SERVER_PORT' => '80'], $more);
+same('write json ok', null, cs_request_refusal($at('fpp.local', $json), true, []));
+same('write json with charset ok', null, cs_request_refusal($at('fpp.local', ['CONTENT_TYPE' => 'Application/JSON; charset=utf-8']), true, []));
+same('write same origin ok', null, cs_request_refusal($at('fpp.local:8080', $json + ['HTTP_ORIGIN' => 'http://fpp.local:8080']), true, []));
+same('write form refused', 415, cs_request_refusal($at('fpp.local', ['CONTENT_TYPE' => 'application/x-www-form-urlencoded']), true, [])[0]);
+same('write text/plain refused', 415, cs_request_refusal($at('fpp.local', ['CONTENT_TYPE' => 'text/plain; x=application/json']), true, [])[0]);
+same('write no type refused', 415, cs_request_refusal($at('fpp.local'), true, [])[0]);
+same('read needs no type', null, cs_request_refusal($at('fpp.local'), false, []));
+same('cross origin write refused', 403, cs_request_refusal($at('fpp.local', $json + ['HTTP_ORIGIN' => 'http://evil.example']), true, [])[0]);
+same('cross origin read refused', 403, cs_request_refusal($at('fpp.local', ['HTTP_ORIGIN' => 'http://evil.example']), false, [])[0]);
+same('other port refused', 403, cs_request_refusal($at('fpp.local', $json + ['HTTP_ORIGIN' => 'http://fpp.local:8080']), true, [])[0]);
+same('null origin refused', 403, cs_request_refusal($at('fpp.local', $json + ['HTTP_ORIGIN' => 'null']), true, [])[0]);
+same('no host refused', 403, cs_request_refusal($json, true, [])[0]);
+// DNS rebinding: the attacker's page is same-origin with its own public name, so the Host decides.
+$r = cs_request_refusal($at('rebind.attacker.com', $json + ['HTTP_ORIGIN' => 'http://rebind.attacker.com']), true, []);
+same('rebinding refused', [403, 'untrusted_host'], [$r[0], $r[2]['code']]);
+same('refusal names the host', 'rebind.attacker.com', $r[2]['host']);
+same('refusal links to setup at the IP', 'http://192.0.2.50/plugin.php?plugin=fpp-plugin-carolsync&page=setup.php&trust=rebind.attacker.com',
+    $r[2]['approve_url']);
+same('a trusted public name is allowed', null, cs_request_refusal($at('fpp.example.com', $json + ['HTTP_ORIGIN' => 'http://fpp.example.com']), true, ['fpp.example.com']));
+same('trusted name with port allowed', null, cs_request_refusal($at('fpp.example.com:8080'), false, ['fpp.example.com']));
+same('trust is exact, not a suffix', 403, cs_request_refusal($at('evil.fpp.example.com'), false, ['fpp.example.com'])[0]);
+same('approve url keeps a non-default port', 'http://192.0.2.50:8080/plugin.php?plugin=fpp-plugin-carolsync&page=setup.php&trust=x.example',
+    cs_approve_url(['SERVER_ADDR' => '192.0.2.50', 'SERVER_PORT' => '8080'], 'x.example'));
+same('approve url brackets ipv6', 'https://[2001:db8::5]/plugin.php?plugin=fpp-plugin-carolsync&page=setup.php&trust=x.example',
+    cs_approve_url(['SERVER_ADDR' => '2001:db8::5', 'SERVER_PORT' => '443', 'HTTPS' => 'on'], 'x.example'));
+same('approve url needs a real IP', null, cs_approve_url(['SERVER_ADDR' => 'evil'], 'x.example'));
+check('only private requests may trust', cs_request_is_private($at('192.0.2.50')) && cs_request_is_private($at('fpp.local'))
+    && !cs_request_is_private($at('fpp.example.com')));
+same('json body', ['a' => 1], cs_json_body('{"a":1}'));
+same('json body not an object', null, cs_json_body('"x"'));
+same('json body too large', null, cs_json_body('{"a":"' . str_repeat('x', 5000) . '"}'));
+
+// ---- fetch ----
+cs_fetch(fake(routes(), $calls), null, FAKE_TOKEN);
+same('no address: no calls', 0, count($calls));
+cs_fetch(fake(routes(), $calls), ADDR, null);
+same('no token: no calls', 0, count($calls));
+cs_fetch(fake(routes(), $calls), ADDR, FAKE_TOKEN);
+same('three calls when /status answers', ['/status', '/healthz', '/api/sync'], array_map(fn($c) => parse_url($c['url'], PHP_URL_PATH), $calls));
+check('every call carries the token to the saved address',
+    count(array_filter($calls, fn($c) => $c['token'] === FAKE_TOKEN && strpos($c['url'], ADDR . '/') === 0)) === 3);
+cs_fetch(fake(['GET /status' => ['error' => 'Connection refused']], $calls), ADDR, FAKE_TOKEN);
+same('unreachable: one call only', 1, count($calls));
+
+// ---- states, in order ----
+$state = fn(array $routes, $addr = ADDR) => cs_state(cs_fetch(fake($routes), $addr, FAKE_TOKEN))['key'];
+same('not set up', 'not_set_up', $state(routes(), null));
+same('unreachable', 'unreachable', $state(['GET /status' => ['error' => 'timed out']]));
+same('token rejected', 'token_rejected', $state(['GET /status' => [401, ['error' => 'authentication required']]]));
+same('not carolsync', 'unreachable', $state(['GET /status' => [200, '<html>router login</html>']]));
+same('other http error', 'unreachable', $state(['GET /status' => [403, ['error' => 'this server only answers to localhost']]]));
+same('degraded by health', 'degraded', $state(routes([], healthz(['audio']))));
+same('degraded by backlog', 'degraded', $state(routes(['analysis' => ['backlog_s' => 2.5]])));
+same('idle', 'idle', $state(routes(['gate' => ['open' => false]])));
+same('idle with a quiet stream between shows', 'idle', $state(routes(['gate' => ['open' => false]], healthz(['audio', 'fpp']))));
+same('dead analyzer is degraded between shows', 'degraded', $state(routes(['gate' => ['open' => false]], healthz(['analyzer']))));
+same('unanswered healthz is degraded', 'degraded', $state(array_replace(routes(), ['GET /healthz' => ['error' => 'timed out']])));
+same('live', 'live', $state(routes()));
+same('gate disabled is live', 'live', $state(routes(['gate' => ['open' => false, 'enabled' => false]])));
+$st = cs_state(cs_fetch(fake(routes(['gate' => ['open' => false]])), ADDR, FAKE_TOKEN));
+check('idle names the playlists', strpos($st['body'], '(CarolSync)') !== false);
+$st = cs_state(cs_fetch(fake(routes([], healthz(['analyzer', 'fpp']))), ADDR, FAKE_TOKEN));
+check('degraded names failing checks', strpos($st['body'], 'analyzer, fpp') !== false);
+
+// ---- health list ----
+$levels = fn(array $view) => array_map(fn($h) => $h['level'] . ':' . $h['message'], $view['health']);
+same('healthy: nothing needs attention', [], run_view(routes())['health']);
+same('not set up health', ['warning'], array_column(cs_view(cs_fetch(fake([]), null, null))['health'], 'level'));
+same('unreachable health', ['error'], array_column(run_view(['GET /status' => ['error' => 'refused']])['health'], 'level'));
+$h = run_view(routes([], healthz(['fpp'])))['health'];
+check('failing check has its fix', $h[0]['level'] === 'error' && strpos($h[0]['fix'], 'fpp.host') !== false);
+$h = run_view(routes(['voices' => null]))['health'];
+check('old sidecar: says to update', count($h) === 1 && strpos($h[0]['fix'], '0.3.1') !== false);
+$h = run_view(routes(['voices' => ['CS_Prop1' => 'all', 'CS_Prop2' => 'all', 'CS_Prop3' => 'all']]))['health'];
+check('no split: says how to tag', count($h) === 1 && strpos($h[0]['fix'], 'voice: low') !== false);
+$h = run_view(routes([], null, sync_body(['source' => 'web', 'face_offset_ms' => 2010])))['health'];
+check('offset set here: says to copy it', count($h) === 1 && strpos($h[0]['fix'], 'sync.face_offset_ms') !== false);
+$h = run_view(routes([], null, sync_body(['budget_ok' => false])))['health'];
+same('offset over budget: a warning', ['warning'], array_column($h, 'level'));
+
+// ---- the view sent to the browser ----
+$view = run_view(routes());
+$byName = array_column($view['props'], null, 'name');
+same('low prop sings while low leads', ['voice' => 'low', 'singing' => true], array_intersect_key($byName['CS_Prop1'], ['voice' => 1, 'singing' => 1]));
+same('unplanned prop is dark and not singing', ['voice' => 'high', 'singing' => false, 'lit' => false],
+    array_intersect_key($byName['CS_Prop2'], ['voice' => 1, 'singing' => 1, 'lit' => 1]));
+same('untagged prop waits while low leads', false, $byName['CS_Prop3']['singing']);
+$byName = array_column(run_view(routes(['director' => ['singers' => 'all']]))['props'], null, 'name');
+same('untagged prop sings when all do', true, $byName['CS_Prop3']['singing']);
+$byName = array_column(run_view(routes(['voices' => ['CS_Prop1' => 'all', 'CS_Prop2' => 'all', 'CS_Prop3' => 'all']]))['props'], null, 'name');
+same('no split: everyone lit sings', true, $byName['CS_Prop3']['singing']);
+$byName = array_column(run_view(routes(['voices' => null]))['props'], null, 'name');
+same('old sidecar: voice and singing unknown', [null, null], [$byName['CS_Prop1']['voice'], $byName['CS_Prop1']['singing']]);
+$byName = array_column(run_view(routes(['voices' => ['CS_Prop1' => '<b>']]))['props'], null, 'name');
+same('unknown voice values dropped', null, $byName['CS_Prop1']['voice']);
+same('view sync offset', 2000, $view['sync']['face_offset_ms']);
+same('view singers', 'low', $view['sidecar']['singers']);
+$json = json_encode($view);
+check('view never holds the token', strpos($json, FAKE_TOKEN) === false);
+check('view drops fields it does not show', strpos($json, 'fpp.test') === false && strpos($json, 'outline_k') === false);
+same('view on error: state and health only', ['state', 'health'], array_keys(run_view(['GET /status' => [401, []]])));
+$byName = array_column(run_view(array_replace(routes(), ['GET /status' => [200, snap(['props' => ['X' => ['shape' => ['<b>'], 'openness' => '1']]])]]))['props'], null, 'name');
+same('view drops wrong types', ['name' => 'X', 'voice' => null, 'singing' => null, 'shape' => null, 'openness' => null, 'lit' => false], $byName['X']);
+
+// ---- debug report ----
+$text = cs_debug_report(cs_fetch(fake(routes()), ADDR, FAKE_TOKEN), ['plugin' => '0.1.0'], ADDR, FAKE_TOKEN);
+check('debug has the state and voices', strpos($text, 'Live') !== false && strpos($text, 'voice low') !== false);
+check('debug never holds the token', strpos($text, FAKE_TOKEN) === false);
+$text = cs_debug_report(cs_fetch(fake(['GET /status' => ['error' => 'refused for ' . FAKE_TOKEN]]), ADDR, FAKE_TOKEN), [], ADDR, FAKE_TOKEN);
+check('debug masks a token echoed in an error', strpos($text, FAKE_TOKEN) === false && strpos($text, '********') !== false);
+
+// ---- the proxy writes what it is given ----
+$res = cs_call(fake(['PUT /api/sync' => [200, ['face_offset_ms' => 2010]]], $calls), ADDR, FAKE_TOKEN, 'PUT', '/api/sync', ['face_offset_ms' => 2010]);
+same('put body', '{"face_offset_ms":2010}', $calls[0]['body']);
+same('put answer', 2010, $res['json']['face_offset_ms']);
+
+echo "$count checks, $failures failed\n";
+exit($failures ? 1 : 0);
