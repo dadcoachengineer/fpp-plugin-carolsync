@@ -361,5 +361,19 @@ check('a corrupt pending file is ignored', cs_load_pair($dir, 1000) === null);
 cs_clear_pair($dir);
 @rmdir($dir);
 
+// ---- pluginInfo.json: FPP treats an open maxFPPVersion as open only within minFPPVersion's major,
+// so each supported major needs its own entry, or the Plugin Manager says "Not updated for FPP N".
+$info = json_decode(file_get_contents(__DIR__ . '/../pluginInfo.json'), true);
+$open = [];
+foreach ($info['versions'] as $v) {
+    if (in_array($v['maxFPPVersion'] ?? '', ['0', '0.0', ''], true)) {
+        $open[] = (int) explode('.', $v['minFPPVersion'])[0];
+    }
+}
+check('FPP 10 has an open-ended plugin entry', in_array(10, $open, true));
+$png = @getimagesize(__DIR__ . '/../icon.png');
+check('icon.png is a 128 or 256 pixel square PNG', $png !== false && $png[2] === IMAGETYPE_PNG
+    && $png[0] === $png[1] && in_array($png[0], [128, 256], true));
+
 echo "$count checks, $failures failed\n";
 exit($failures ? 1 : 0);
