@@ -71,14 +71,7 @@ tr[data-level="error"] .cs-level { background: var(--cs-bad); }
 tr[data-level="warning"] .cs-level { background: var(--cs-warn); color: #212529; }
 tr[data-level="info"] .cs-level { background: var(--cs-info); color: #212529; }
 
-.cs-col-mouth { width: 40%; min-width: 180px; }
-.cs-col-mouth > * { vertical-align: middle; }
-.cs-meter {
-  display: inline-block; width: calc(100% - 5.5rem); min-width: 80px; height: 0.6rem; margin-right: 0.6rem;
-  border-radius: 0.3rem; background: var(--cs-surface); border: 1px solid var(--cs-border); overflow: hidden;
-}
-.cs-meter span { display: block; height: 100%; background: var(--cs-live); transition: width 0.12s linear; }
-.cs-shape { font-family: var(--cs-mono); font-size: 0.8rem; color: var(--cs-muted); }
+.cs-mono { font-family: var(--cs-mono); font-size: 0.85rem; }
 .cs-now { font-weight: 600; border: 1px solid currentColor; background: transparent; }
 .cs-now-singing { color: var(--cs-live); }
 .cs-now-waiting, .cs-now-dark, .cs-now- { color: var(--cs-muted); }
@@ -116,11 +109,11 @@ tr[data-level="info"] .cs-level { background: var(--cs-info); color: #212529; }
   .cs-about { grid-template-columns: 1fr; gap: 0 1rem; }
   .cs-about dd { margin-bottom: 0.4rem; }
   .cs-toolbar-end { margin-left: 0; flex-basis: 100%; }
-  .cs-col-mouth { width: auto; min-width: 7rem; }
-  .cs-meter { width: 100%; margin: 0; }
-  .cs-shape { display: block; }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .cs-meter span { transition: none; }
-}
+/* face preview: a dark backdrop in either theme, like the yard at night */
+.cs .cs-faces { display: flex; flex-wrap: wrap; gap: 1rem; margin: .25rem 0 1rem; align-items: flex-end; }
+.cs .cs-face { margin: 0; text-align: center; }
+.cs .cs-face canvas { display: block; background: #0b0f13; border-radius: 6px; padding: 6px; box-sizing: content-box; }
+.cs .cs-face figcaption { font-size: .85rem; margin-top: .3rem; }
+.cs .cs-face-dark canvas { opacity: .45; }

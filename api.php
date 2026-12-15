@@ -20,6 +20,8 @@ function getEndpointsfppplugincarolsync()
         ['POST', 'trust', 'cs_api_trust'],
         ['POST', 'untrust', 'cs_api_untrust'],
         ['GET', 'debug', 'cs_api_debug'],
+        ['GET', 'faces', 'cs_api_faces'],
+        ['GET', 'layout', 'cs_api_layout'],
     ] as [$method, $endpoint, $callback]) {
         $eps[] = ['method' => $method, 'endpoint' => $endpoint, 'callback' => $callback];
     }
@@ -227,4 +229,32 @@ function cs_api_debug()
     // JSON, not text: no browser will ever render sidecar-supplied strings in it as HTML.
     return cs_reply(['text' => cs_debug_report($r, ['plugin' => CS_PLUGIN_VERSION, 'php' => PHP_VERSION],
         $conn['address'], $conn['token'])]);
+}
+
+/** The face preview's pixels, polled several times a second while the status page is visible. */
+function cs_api_faces()
+{
+    [$conn, $refused] = cs_guard(false);
+    if ($refused) {
+        return $refused;
+    }
+    if ($conn['address'] === null || $conn['token'] === null) {
+        return cs_reply(['error' => 'CarolSync is not set up'], 409);
+    }
+    $faces = cs_faces('cs_curl', $conn['address'], $conn['token']);
+    return $faces === null ? cs_reply(['error' => 'no preview from CarolSync'], 502) : cs_reply($faces);
+}
+
+/** Each prop's node grid, read once per page. supported is false for a sidecar without previews. */
+function cs_api_layout()
+{
+    [$conn, $refused] = cs_guard(false);
+    if ($refused) {
+        return $refused;
+    }
+    if ($conn['address'] === null || $conn['token'] === null) {
+        return cs_reply(['error' => 'CarolSync is not set up'], 409);
+    }
+    $layout = cs_layout('cs_curl', $conn['address'], $conn['token']);
+    return cs_reply(['supported' => $layout !== null, 'props' => (object)($layout ?? [])]);
 }

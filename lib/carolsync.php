@@ -299,6 +299,70 @@ function cs_fetch(callable $http, ?string $address, ?string $token): array
     return $r;
 }
 
+// ---- the face preview: each prop's node grid once, its pixels several times a second ----
+
+const CS_MAX_GRID = 2000;
+const CS_MAX_NODES = 50000;
+
+/** /api/faces/layout, checked: {prop: {w, h, pts: [[node, row, col], ...]} or null}. A prop whose
+ *  grid is malformed becomes null. null when the sidecar has no preview (before 0.3.1). */
+function cs_layout(callable $http, string $address, string $token): ?array
+{
+    $r = cs_call($http, $address, $token, 'GET', '/api/faces/layout');
+    if ($r['code'] !== 200 || !is_array($r['json'])) {
+        return null;
+    }
+    $out = [];
+    foreach ($r['json'] as $name => $g) {
+        if (!is_string($name) || $name === '' || strlen($name) > 128) {
+            continue;
+        }
+        $out[$name] = cs_clean_grid($g);
+    }
+    return $out;
+}
+
+function cs_clean_grid($g): ?array
+{
+    if (!is_array($g) || !is_int($g['w'] ?? null) || !is_int($g['h'] ?? null) || !is_array($g['pts'] ?? null)) {
+        return null;
+    }
+    [$w, $h, $pts] = [$g['w'], $g['h'], $g['pts']];
+    if ($w < 1 || $h < 1 || $w > CS_MAX_GRID || $h > CS_MAX_GRID || count($pts) > CS_MAX_NODES) {
+        return null;
+    }
+    $clean = [];
+    foreach ($pts as $p) {
+        if (!is_array($p) || count($p) < 3 || !is_int($p[0]) || !is_int($p[1]) || !is_int($p[2])
+            || $p[0] < 1 || $p[0] > CS_MAX_NODES || $p[1] < 0 || $p[1] >= $h || $p[2] < 0 || $p[2] >= $w) {
+            return null;
+        }
+        $clean[] = [$p[0], $p[1], $p[2]];
+    }
+    return ['w' => $w, 'h' => $h, 'pts' => $clean];
+}
+
+/** /api/faces, checked: {"px": {prop: base64 RGB or null}, "lit": {prop: bool}}. null when the
+ *  sidecar has no preview or did not answer. */
+function cs_faces(callable $http, string $address, string $token): ?array
+{
+    $r = cs_call($http, $address, $token, 'GET', '/api/faces');
+    if ($r['code'] !== 200 || !is_array($r['json']) || !is_array($r['json']['px'] ?? null)) {
+        return null;
+    }
+    $props = is_array($r['json']['props'] ?? null) ? $r['json']['props'] : [];
+    $px = $lit = [];
+    foreach ($r['json']['px'] as $name => $b64) {
+        if (!is_string($name) || $name === '' || strlen($name) > 128) {
+            continue;
+        }
+        $ok = is_string($b64) && strlen($b64) <= CS_MAX_NODES * 4 && preg_match('#^[A-Za-z0-9+/]*={0,2}$#', $b64);
+        $px[$name] = $ok ? $b64 : null;
+        $lit[$name] = is_array($props[$name] ?? null) && ($props[$name]['lit'] ?? false) === true;
+    }
+    return ['px' => (object)$px, 'lit' => (object)$lit];
+}
+
 // ---- states: checked in this order, the first that applies wins ----
 
 function cs_state(array $r): array

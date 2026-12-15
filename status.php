@@ -41,9 +41,11 @@
 
   <section class="cs-section" id="cs-props-section" aria-labelledby="cs-h-props" hidden>
     <h3 class="cs-h" id="cs-h-props">Props <span class="cs-muted cs-h-note" id="cs-singers"></span></h3>
+    <div class="cs-faces" id="cs-faces" aria-label="Each prop as it looks in your show"></div>
+    <p class="cs-muted cs-small" id="cs-faces-note" hidden></p>
     <div class="table-responsive">
       <table class="table table-sm align-middle cs-table">
-        <thead><tr><th scope="col">Prop</th><th scope="col">Voice</th><th scope="col">Now</th><th scope="col" class="cs-col-mouth">Mouth</th></tr></thead>
+        <thead><tr><th scope="col">Prop</th><th scope="col">Voice</th><th scope="col">Now</th><th scope="col">Mouth</th></tr></thead>
         <tbody id="cs-props"></tbody>
       </table>
     </div>

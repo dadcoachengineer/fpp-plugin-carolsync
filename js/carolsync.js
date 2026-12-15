@@ -93,31 +93,21 @@
     $('cs-health-ok').hidden = !!any;
   }
 
-  // Rows kept across polls and updated in place, so the meters animate and assistive technology
-  // does not lose its place every second.
+  // Rows kept across polls and updated in place, so assistive technology does not lose its place
+  // every second.
   var rows = new Map();
 
   function propRow(name) {
     var tr = el('tr');
-    var meter = el('div', 'cs-meter');
-    meter.setAttribute('role', 'meter');
-    meter.setAttribute('aria-label', name + ' mouth openness');
-    meter.setAttribute('aria-valuemin', '0');
-    meter.setAttribute('aria-valuemax', '1');
-    var fill = el('span');
-    meter.appendChild(fill);
-    var shape = el('span', 'cs-shape');
-    var mouth = el('td', 'cs-col-mouth');
-    mouth.appendChild(meter);
-    mouth.appendChild(shape);
     var voice = el('td');
     var now = el('td');
+    var mouth = el('td', 'cs-mono');
     tr.appendChild(el('th', null, name));
     tr.firstChild.setAttribute('scope', 'row');
     tr.appendChild(voice);
     tr.appendChild(now);
     tr.appendChild(mouth);
-    return { tr: tr, voice: voice, now: now, meter: meter, fill: fill, shape: shape };
+    return { tr: tr, voice: voice, now: now, mouth: mouth };
   }
 
   function renderProps(props) {
@@ -130,15 +120,104 @@
       var open = typeof p.openness === 'number' ? Math.max(0, Math.min(1, p.openness)) : 0;
       setText(r.voice, p.voice ? VOICE_TEXT[p.voice] || p.voice : '-');
       var nowText = !p.lit ? 'dark' : p.singing === true ? 'singing' : p.singing === false ? 'waiting' : '-';
-      r.now.replaceChildren(el('span', 'badge cs-now cs-now-' + nowText, nowText));
-      r.meter.setAttribute('aria-valuenow', open.toFixed(2));
-      r.fill.style.width = (open * 100).toFixed(0) + '%';
-      setText(r.shape, (p.shape || 'rest') + ' ' + open.toFixed(2));
+      r.now.replaceChildren(nowText === '-' ? document.createTextNode('-') : el('span', 'badge cs-now cs-now-' + nowText, nowText));
+      setText(r.mouth, p.shape ? p.shape + ' ' + Math.round(open * 100) + '%' : '-');
       body.appendChild(r.tr);                  // appends new rows and keeps the sidecar's order
     });
     rows.forEach(function (r, name) {
       if (!seen.has(name)) { r.tr.remove(); rows.delete(name); }
     });
+  }
+
+  // ---- face preview: each prop's real pixels, drawn where its nodes sit in the xLights model ----
+
+  var FACES_MS = 200;
+  var TILE_PX = window.matchMedia('(max-width: 640px)').matches ? 112 : 140;
+  var UNLIT = '#262c33';
+  var tiles = new Map();
+  var layout = { props: null, loading: false };
+
+  function faceTile(name, g) {
+    var fig = el('figure', 'cs-face');
+    var canvas = el('canvas');
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', name);
+    fig.appendChild(canvas);
+    fig.appendChild(el('figcaption', null, name));
+    var cell = TILE_PX / Math.max(g.w, g.h, 1), dpr = window.devicePixelRatio || 1;
+    var t = { fig: fig, canvas: canvas, g: g, cell: cell, r: Math.max(1, Math.min(cell * 0.42, 6)),
+              w: Math.max(1, Math.round(g.w * cell)), h: Math.max(1, Math.round(g.h * cell)) };
+    canvas.width = Math.round(t.w * dpr);
+    canvas.height = Math.round(t.h * dpr);
+    canvas.style.width = t.w + 'px';
+    canvas.style.height = t.h + 'px';
+    t.ctx = canvas.getContext('2d');
+    t.ctx.scale(dpr, dpr);
+    return t;
+  }
+
+  function bytesOf(b64) {
+    var s = atob(b64), out = new Uint8Array(s.length);
+    for (var i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+    return out;
+  }
+
+  function drawTile(t, b64, lit) {
+    var buf = b64 ? bytesOf(b64) : null, ctx = t.ctx;
+    t.fig.classList.toggle('cs-face-dark', !lit);
+    ctx.clearRect(0, 0, t.w, t.h);
+    t.g.pts.forEach(function (p) {
+      var o = (p[0] - 1) * 3;
+      var on = buf && o + 2 < buf.length && (buf[o] || buf[o + 1] || buf[o + 2]);
+      ctx.fillStyle = on ? 'rgb(' + buf[o] + ',' + buf[o + 1] + ',' + buf[o + 2] + ')' : UNLIT;
+      ctx.shadowColor = ctx.fillStyle;
+      ctx.shadowBlur = on ? t.r * 1.5 : 0;
+      ctx.beginPath();
+      ctx.arc((p[2] + 0.5) * t.cell, (p[1] + 0.5) * t.cell, t.r, 0, 2 * Math.PI);
+      ctx.fill();
+    });
+  }
+
+  function loadLayout() {
+    layout.loading = true;
+    return request('GET', 'layout').then(function (d) {
+      layout.props = d.props || {};
+      var note = $('cs-faces-note');
+      note.hidden = d.supported;
+      if (!d.supported) note.textContent = 'Update CarolSync to 0.3.1 or later to see each prop as it looks in your show.';
+      var box = $('cs-faces');
+      tiles.clear();
+      box.replaceChildren();
+      Object.keys(layout.props).forEach(function (name) {
+        var g = layout.props[name];
+        if (!g) return;
+        var t = faceTile(name, g);
+        tiles.set(name, t);
+        box.appendChild(t.fig);
+      });
+    }).catch(function () { layout.props = null; })
+      .then(function () { layout.loading = false; });
+  }
+
+  function renderFaces(f) {
+    tiles.forEach(function (t, name) { drawTile(t, f.px[name], f.lit[name]); });
+  }
+
+  function startFaces() {
+    var timer = null;
+    function tick() {
+      timer = null;
+      if (document.visibilityState === 'hidden' || $('cs-props-section').hidden) {
+        timer = setTimeout(tick, 1000);
+        return;
+      }
+      var next = layout.props === null && !layout.loading ? loadLayout() : Promise.resolve();
+      next.then(function () { return tiles.size ? request('GET', 'faces').then(renderFaces) : null; })
+        .catch(function (e) { if (e.data && e.data.code === 'untrusted_host') return; })
+        .then(function () { if (!timer) timer = setTimeout(tick, tiles.size ? FACES_MS : 2000); });
+    }
+    $('cs-refresh').addEventListener('click', function () { layout.props = null; });
+    tick();
   }
 
   function renderAbout(sc) {
@@ -235,6 +314,7 @@
       tick();
     });
     tick();
+    startFaces();
   }
 
   // ---- setup page ----

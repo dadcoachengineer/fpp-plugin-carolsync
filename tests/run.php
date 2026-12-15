@@ -259,5 +259,37 @@ $res = cs_call(fake(['PUT /api/sync' => [200, ['face_offset_ms' => 2010]]], $cal
 same('put body', '{"face_offset_ms":2010}', $calls[0]['body']);
 same('put answer', 2010, $res['json']['face_offset_ms']);
 
+// ---- face preview ----
+$grid = ['w' => 3, 'h' => 2, 'pts' => [[1, 0, 0], [2, 0, 1], [3, 1, 2]]];
+$lay = cs_layout(fake(['GET /api/faces/layout' => [200, [
+    'CS_Prop1' => $grid,
+    'CS_Prop2' => null,
+    'CS_Off' => ['w' => 2, 'h' => 2, 'pts' => [[1, 0, 5]]],             // column outside the grid
+    'CS_Neg' => ['w' => 2, 'h' => 2, 'pts' => [[0, 0, 0]]],             // node numbers start at 1
+    'CS_Str' => ['w' => '2', 'h' => 2, 'pts' => []],                    // a string is not a size
+    'CS_Big' => ['w' => CS_MAX_GRID + 1, 'h' => 1, 'pts' => []],
+]]]), ADDR, FAKE_TOKEN);
+same('layout keeps a good grid', $grid, $lay['CS_Prop1']);
+foreach (['CS_Prop2', 'CS_Off', 'CS_Neg', 'CS_Str', 'CS_Big'] as $bad) {
+    check("layout drops a bad grid: $bad", array_key_exists($bad, $lay) && $lay[$bad] === null);
+}
+check('layout from an old sidecar is null', cs_layout(fake(['GET /api/faces/layout' => [404, ['detail' => 'Not Found']]]), ADDR, FAKE_TOKEN) === null);
+check('layout with no answer is null', cs_layout(fake(['GET /api/faces/layout' => ['error' => 'timeout']]), ADDR, FAKE_TOKEN) === null);
+
+$faces = cs_faces(fake(['GET /api/faces' => [200, [
+    'props' => ['CS_Prop1' => ['shape' => 'O', 'lit' => true], 'CS_Prop2' => null, 'CS_Prop3' => ['lit' => 'yes']],
+    'px' => ['CS_Prop1' => 'AAECAwQF', 'CS_Prop2' => null, 'CS_Prop3' => '<script>', 'CS_Prop4' => 7],
+]]]), ADDR, FAKE_TOKEN);
+same('faces pixels pass through as base64', 'AAECAwQF', $faces['px']->CS_Prop1);
+check('faces: missing, unsafe and wrong-type pixels become null',
+    $faces['px']->CS_Prop2 === null && $faces['px']->CS_Prop3 === null && $faces['px']->CS_Prop4 === null);
+check('faces: lit only when the sidecar says true',
+    $faces['lit']->CS_Prop1 === true && $faces['lit']->CS_Prop2 === false && $faces['lit']->CS_Prop3 === false);
+check('faces drops the plan and director', array_keys($faces) === ['px', 'lit']);
+check('faces with no px is null', cs_faces(fake(['GET /api/faces' => [200, ['props' => []]]]), ADDR, FAKE_TOKEN) === null);
+check('faces from an old sidecar is null', cs_faces(fake(['GET /api/faces' => [404, []]]), ADDR, FAKE_TOKEN) === null);
+same('faces with no props encodes as objects', '{"px":{},"lit":{}}',
+    json_encode(cs_faces(fake(['GET /api/faces' => [200, ['px' => []]]]), ADDR, FAKE_TOKEN)));
+
 echo "$count checks, $failures failed\n";
 exit($failures ? 1 : 0);

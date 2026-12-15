@@ -10,8 +10,9 @@ Status: draft. Not yet listed in FPP's Plugin Manager.
 ## Pages
 
 - **Status/Control > CarolSync**: the state (Live, Idle, Degraded, Unreachable, Token rejected, Not
-  set up), a Health list with the fix for each problem, each prop's voice and whether it is singing
-  now, its mouth, the live sync offset (+10 / -10 ms, back to config), and an About table.
+  set up), a Health list with the fix for each problem, each prop as it looks in your show (its
+  real pixels on its xLights model, five times a second), each prop's voice and whether it is
+  singing now, the live sync offset (+10 / -10 ms, back to config), and an About table.
 - **Content Setup > CarolSync**: the sidecar address and access token (Test, then Save), trusted
   names, troubleshooting, and debug information to paste into a bug report.
 
@@ -24,8 +25,8 @@ Until it is listed: FPP > Content Setup > Plugin Manager, paste
 into the plugin URL field, then **Install**.
 
 Needs FPP 9 or later and a CarolSync sidecar that FPP can reach: `server.host: 0.0.0.0` in its
-`config.yaml`, which in turn needs `CAROLSYNC_TOKEN` in its `.env`. Each prop's voice shows with
-sidecar 0.3.1 or later.
+`config.yaml`, which in turn needs `CAROLSYNC_TOKEN` in its `.env`. The prop previews and each
+prop's voice show with CarolSync 0.3.1 or later.
 
 ## Security
 
