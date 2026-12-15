@@ -375,5 +375,16 @@ $png = @getimagesize(__DIR__ . '/../icon.png');
 check('icon.png is a 128 or 256 pixel square PNG', $png !== false && $png[2] === IMAGETYPE_PNG
     && $png[0] === $png[1] && in_array($png[0], [128, 256], true));
 
+// ---- the fix for a rejected or missing key points to Connect, not to pasting a token (#5) ----
+$fixOf = fn(array $routes, $addr = ADDR) => cs_health(cs_fetch(fake($routes), $addr, FAKE_TOKEN))[0]['fix'];
+$rejected = $fixOf(['GET /status' => [401, ['error' => 'authentication required']]]);
+check('token rejected: the fix says Connect', strpos($rejected, 'Connect to CarolSync') !== false
+    && stripos($rejected, 'CAROLSYNC_TOKEN') === false);
+check('not set up: the fix says Connect', strpos($fixOf(routes(), null), 'Connect to CarolSync') !== false);
+$setup = file_get_contents(__DIR__ . '/../setup.php');
+check('troubleshooting: Token rejected points to Connect, not to pasting CAROLSYNC_TOKEN',
+    preg_match('#<td>Token rejected</td><td>[^\n]*Connect to CarolSync#', $setup) === 1
+    && strpos($setup, 'Paste the new value') === false);
+
 echo "$count checks, $failures failed\n";
 exit($failures ? 1 : 0);
