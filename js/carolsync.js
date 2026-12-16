@@ -240,7 +240,7 @@
     dl.replaceChildren(frag);
   }
 
-  var current = { sync: null, busy: false };
+  var current = { sync: null, busy: false, editing: false };
 
   function renderStatus(view) {
     $('cs-untrusted').hidden = true;
@@ -256,23 +256,48 @@
     var sync = view.sync;
     $('cs-sync-section').hidden = !sync;
     current.sync = sync || null;
-    if (sync) {
-      setText('cs-offset', fmtMs(sync.face_offset_ms));
-      setText('cs-offset-source', sync.source === 'web'
-        ? 'set here · config.yaml says ' + fmtMs(sync.config_face_offset_ms)
-        : 'from config.yaml');
-      $('cs-sync-reset').hidden = sync.source !== 'web';
-    }
+    if (sync) renderSync(sync);
   }
 
-  function setOffset(ms) {
+  // The same card as CarolSync's own web page: the running value, what config.yaml says, Save.
+  function syncMs(ms) { return ms == null ? '-' : Math.round(ms) + ' ms'; }     // as CarolSync's page shows it
+
+  function renderSync(sync) {
+    var ms = sync.face_offset_ms, conf = sync.config_face_offset_ms;
+    if (!current.editing) {
+      setText('cs-offset', syncMs(ms));
+      if (ms != null) $('cs-sync-range').value = ms;
+      if (document.activeElement !== $('cs-sync-input')) $('cs-sync-input').value = ms == null ? '' : ms;
+    }
+    if (sync.max_ms != null) { $('cs-sync-range').max = sync.max_ms; $('cs-sync-input').max = sync.max_ms; }
+    setText('cs-offset-source', sync.source === 'web' ? '(set here)' : '(from config.yaml)');
+    var differs = ms != null && conf != null && ms !== conf;
+    var note = $('cs-sync-note');
+    note.textContent = !differs ? 'Same as config.yaml.'
+      : 'Not saved: config.yaml says ' + syncMs(conf) + ', and a restart goes back to it.' +
+        (sync.can_save ? '' : ' To keep this value, set face_offset_ms: ' + ms + ' under sync: in config.yaml.');
+    note.className = 'cs-small ' + (differs ? 'cs-sync-note-unsaved' : 'cs-muted');
+    $('cs-sync-save').hidden = !differs || !sync.can_save;
+    setText('cs-sync-save', 'Save ' + syncMs(ms) + ' to config.yaml');
+    $('cs-sync-reset').hidden = !differs;
+    setText('cs-sync-reset', 'Back to config.yaml (' + syncMs(conf) + ')');
+  }
+
+  function syncWrite(method, path, body) {
     if (current.busy) return;
     current.busy = true;
     setText('cs-sync-error', '');
-    request('PUT', 'sync', { face_offset_ms: ms })
+    request(method, path, body)
       .then(renderStatus)
       .catch(function (e) { if (!showUntrusted(e)) setText('cs-sync-error', e.message); })
-      .then(function () { current.busy = false; });
+      .then(function () { current.busy = false; current.editing = false; });
+  }
+
+  function setOffset(ms) { syncWrite('PUT', 'sync', { face_offset_ms: ms }); }
+
+  function clampOffset(v) {
+    var s = current.sync || {};
+    return Math.max(s.min_ms || 0, Math.min(s.max_ms == null ? 10000 : s.max_ms, Math.round(v)));
   }
 
   function startStatus() {
@@ -280,13 +305,21 @@
       btn.addEventListener('click', function () {
         var s = current.sync;
         if (!s || s.face_offset_ms == null) return;
-        var next = s.face_offset_ms + Number(btn.getAttribute('data-step'));
-        setOffset(Math.max(s.min_ms || 0, Math.min(s.max_ms == null ? next : s.max_ms, next)));
+        setOffset(clampOffset(s.face_offset_ms + Number(btn.getAttribute('data-step'))));
       });
+    });
+    var range = $('cs-sync-range');
+    range.addEventListener('input', function () { current.editing = true; setText('cs-offset', syncMs(Number(range.value))); });
+    range.addEventListener('change', function () { setOffset(clampOffset(Number(range.value))); });     // on release
+    $('cs-sync-input').addEventListener('change', function (e) {
+      var v = Number(e.target.value);
+      if (e.target.value === '' || !isFinite(v)) { setText('cs-sync-error', 'Enter a number of milliseconds.'); return; }
+      setOffset(clampOffset(v));
     });
     $('cs-sync-reset').addEventListener('click', function () {
       if (current.sync && current.sync.config_face_offset_ms != null) setOffset(current.sync.config_face_offset_ms);
     });
+    $('cs-sync-save').addEventListener('click', function () { syncWrite('POST', 'sync-save', {}); });
 
     request('GET', 'setup').then(function (s) {
       var link = $('cs-open-ui');

@@ -220,6 +220,8 @@ $h = run_view(routes(['voices' => ['CS_Prop1' => 'all', 'CS_Prop2' => 'all', 'CS
 check('no split: says how to tag', count($h) === 1 && strpos($h[0]['fix'], 'voice: low') !== false);
 $h = run_view(routes([], null, sync_body(['source' => 'web', 'face_offset_ms' => 2010])))['health'];
 check('offset set here: says to copy it', count($h) === 1 && strpos($h[0]['fix'], 'sync.face_offset_ms') !== false);
+$h = run_view(routes([], null, sync_body(['source' => 'web', 'face_offset_ms' => 2010, 'can_save' => true])))['health'];
+check('offset set here, sidecar can save: says to press Save', count($h) === 1 && strpos($h[0]['fix'], 'Press Save') !== false);
 $h = run_view(routes([], null, sync_body(['budget_ok' => false])))['health'];
 same('offset over budget: a warning', ['warning'], array_column($h, 'level'));
 
@@ -239,6 +241,9 @@ same('old sidecar: voice and singing unknown', [null, null], [$byName['CS_Prop1'
 $byName = array_column(run_view(routes(['voices' => ['CS_Prop1' => '<b>']]))['props'], null, 'name');
 same('unknown voice values dropped', null, $byName['CS_Prop1']['voice']);
 same('view sync offset', 2000, $view['sync']['face_offset_ms']);
+same('view: an older sidecar cannot save', false, $view['sync']['can_save']);
+same('view: can_save passed on', true, run_view(routes([], null, sync_body(['can_save' => true])))['sync']['can_save']);
+same('view: can_save must be true, not truthy', false, run_view(routes([], null, sync_body(['can_save' => 'yes'])))['sync']['can_save']);
 same('view singers', 'low', $view['sidecar']['singers']);
 $json = json_encode($view);
 check('view never holds the token', strpos($json, FAKE_TOKEN) === false);
@@ -258,6 +263,14 @@ check('debug masks a token echoed in an error', strpos($text, FAKE_TOKEN) === fa
 $res = cs_call(fake(['PUT /api/sync' => [200, ['face_offset_ms' => 2010]]], $calls), ADDR, FAKE_TOKEN, 'PUT', '/api/sync', ['face_offset_ms' => 2010]);
 same('put body', '{"face_offset_ms":2010}', $calls[0]['body']);
 same('put answer', 2010, $res['json']['face_offset_ms']);
+$calls = [];
+cs_call(fake(['POST /api/sync/save' => [200, sync_body()]], $calls), ADDR, FAKE_TOKEN, 'POST', '/api/sync/save', []);
+same('save sends an empty object', '{}', $calls[0]['body']);
+same('save goes to the sidecar', '/api/sync/save', parse_url($calls[0]['url'], PHP_URL_PATH));
+check('save refused by an older sidecar: says to update', strpos(cs_sync_error(['code' => 404, 'json' => null]), 'Update it') !== false);
+same('save refused: the sidecar\'s own reason', 'not saved: read-only',
+    cs_sync_error(['code' => 400, 'json' => ['error' => 'not saved: read-only']]));
+same('save refused without a reason', 'the sidecar answered HTTP 422', cs_sync_error(['code' => 422, 'json' => null]));
 
 // ---- face preview ----
 $grid = ['w' => 3, 'h' => 2, 'pts' => [[1, 0, 0], [2, 0, 1], [3, 1, 2]]];

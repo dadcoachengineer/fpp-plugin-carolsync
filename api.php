@@ -13,6 +13,7 @@ function getEndpointsfppplugincarolsync()
     foreach ([
         ['GET', 'status', 'cs_api_status'],
         ['PUT', 'sync', 'cs_api_sync'],
+        ['POST', 'sync-save', 'cs_api_sync_save'],
         ['GET', 'setup', 'cs_api_setup'],
         ['POST', 'test', 'cs_api_test'],
         ['POST', 'save', 'cs_api_save'],
@@ -109,16 +110,31 @@ function cs_api_sync()
     if (!is_int($ms) && !(is_float($ms) && is_finite($ms))) {
         return cs_reply(['error' => 'expected {"face_offset_ms": <milliseconds>}'], 400);
     }
+    return cs_sync_write($conn, 'PUT', '/api/sync', ['face_offset_ms' => $ms]);
+}
+
+/** The Sync section's Save: CarolSync writes its running offset into its config.yaml. */
+function cs_api_sync_save()
+{
+    [$conn, $refused] = cs_guard(true);
+    if ($refused) {
+        return $refused;
+    }
+    return cs_sync_write($conn, 'POST', '/api/sync/save', []);
+}
+
+/** Send a sync change to the sidecar; the status view on success, its error otherwise. */
+function cs_sync_write(array $conn, string $method, string $path, $body)
+{
     if ($conn['address'] === null || $conn['token'] === null) {
         return cs_reply(['error' => 'not connected; finish Content Setup > CarolSync first'], 409);
     }
-    $res = cs_call('cs_curl', $conn['address'], $conn['token'], 'PUT', '/api/sync', ['face_offset_ms' => $ms]);
+    $res = cs_call('cs_curl', $conn['address'], $conn['token'], $method, $path, $body);
     if ($res['code'] === 0) {
         return cs_reply(['error' => 'the sidecar did not answer: ' . $res['error']], 502);
     }
     if ($res['code'] !== 200) {
-        $msg = is_string($res['json']['error'] ?? null) ? $res['json']['error'] : 'the sidecar answered HTTP ' . $res['code'];
-        return cs_reply(['error' => $msg], $res['code'] === 401 ? 502 : 400);
+        return cs_reply(['error' => cs_sync_error($res)], $res['code'] === 401 ? 502 : 400);
     }
     return cs_status_reply($conn);
 }

@@ -17,7 +17,10 @@ Status: draft. Not yet listed in FPP's Plugin Manager.
   set up), a Health list with the fix for each problem (including whether FPP's After Hours Music
   plugin will play CarolSync's stream), each prop as it looks in your show (its
   real pixels on its xLights model, five times a second), each prop's voice and whether it is
-  singing now, the live sync offset (+10 / -10 ms, back to config), and an About table.
+  singing now, the sync offset, and an About table. The Sync section works like CarolSync's own Sync
+  card: a slider, -100 / -10 / +10 / +100 ms or a typed value, applied at once, and **Save** to keep
+  the value in CarolSync's config.yaml (with a CarolSync newer than 0.4.1; older ones say which line
+  to set instead).
 - **Content Setup > CarolSync**: Connect (find CarolSync on your network and connect with a code),
   or type its address and access code by hand; trusted names, troubleshooting, and debug information
   to paste into a bug report.
@@ -51,8 +54,8 @@ CarolSync newer than 0.3.0.
    **Allow**.
 
 The plugin then has its own key, which you can remove from CarolSync's Connected apps at any time.
-That key reaches only what the plugin shows (status, the face preview and the sync offset), not
-CarolSync's settings.
+That key reaches only what the plugin shows (status, the face preview and the sync offset, which it
+can also save), not CarolSync's other settings.
 
 ## Security
 
@@ -73,8 +76,8 @@ itself:
   domain, the page shows a link to approve that name once from FPP's IP address. Names can only be
   added from an IP or local name, so a website cannot approve itself.
 
-Anyone who can open your FPP can still change the address and the sync offset, as they can change
-everything else in FPP.
+Anyone who can open your FPP can still change the address and the sync offset (and save it), as they
+can change everything else in FPP.
 
 ## Development
 

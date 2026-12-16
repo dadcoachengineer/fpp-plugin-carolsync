@@ -53,17 +53,24 @@
 
   <section class="cs-section" id="cs-sync-section" aria-labelledby="cs-h-sync" hidden>
     <h3 class="cs-h" id="cs-h-sync">Sync</h3>
-    <div class="cs-sync">
-      <div class="btn-group" role="group" aria-label="Face offset">
-        <button type="button" class="btn btn-outline-secondary" data-step="-10" aria-label="Earlier by 10 milliseconds">−10</button>
-        <output class="cs-offset" id="cs-offset" aria-live="polite">-</output>
-        <button type="button" class="btn btn-outline-secondary" data-step="10" aria-label="Later by 10 milliseconds">+10</button>
-      </div>
-      <span class="cs-muted" id="cs-offset-source"></span>
-      <button type="button" class="btn btn-link btn-sm" id="cs-sync-reset" hidden>Back to config</button>
+    <p class="cs-offset-now"><output id="cs-offset" for="cs-sync-range" aria-live="polite">-</output>
+      <span class="cs-muted cs-small" id="cs-offset-source"></span></p>
+    <input type="range" class="form-range cs-sync-range" id="cs-sync-range" min="0" max="10000" step="10"
+      aria-label="Face offset in milliseconds">
+    <div class="cs-sync btn-group" role="group" aria-label="Nudge face offset">
+      <button type="button" class="btn btn-outline-secondary" data-step="-100">-100</button>
+      <button type="button" class="btn btn-outline-secondary" data-step="-10">-10</button>
+      <input type="number" class="form-control cs-sync-input" id="cs-sync-input" min="0" max="10000" step="10"
+        aria-label="Face offset in milliseconds">
+      <button type="button" class="btn btn-outline-secondary" data-step="10">+10</button>
+      <button type="button" class="btn btn-outline-secondary" data-step="100">+100</button>
     </div>
-    <p class="cs-muted cs-small">Mouths early? Add. Late? Subtract. Judge from where the audience stands. Live only: a restart
-      returns to <code>sync.face_offset_ms</code> in config.yaml.</p>
+    <p class="cs-muted cs-small">Mouths move before the sound: add. After the sound: subtract. Applies at once.</p>
+    <p class="cs-small" id="cs-sync-note"></p>
+    <p class="cs-sync-actions">
+      <button type="button" class="btn btn-primary btn-sm" id="cs-sync-save" hidden></button>
+      <button type="button" class="btn btn-link btn-sm" id="cs-sync-reset" hidden></button>
+    </p>
     <p class="text-danger cs-small" id="cs-sync-error" role="alert"></p>
   </section>
 
