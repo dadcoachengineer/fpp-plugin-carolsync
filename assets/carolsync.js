@@ -1,5 +1,5 @@
-// CarolSync FPP plugin pages. FPP includes this on every page of the plugin; it acts only where it
-// finds its own root element. Everything shown comes from /api/plugin/fpp-plugin-carolsync/ and is
+// CarolSync FPP plugin pages. Each page includes this (cs_asset_tags); it acts only where it finds
+// its own root element. Everything shown comes from /api/plugin/fpp-plugin-carolsync/ and is
 // written with textContent, never as HTML.
 (function () {
   'use strict';

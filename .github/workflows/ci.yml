@@ -12,7 +12,7 @@ jobs:
       - name: lint
         run: |
           for f in *.php menu.inc lib/*.php tests/*.php; do php -l "$f"; done
-          node --check js/carolsync.js
+          node --check assets/carolsync.js
           bash -n scripts/fpp_install.sh scripts/fpp_uninstall.sh
           python3 -m json.tool pluginInfo.json > /dev/null
       - run: php -d error_reporting=-1 tests/run.php

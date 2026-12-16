@@ -299,6 +299,21 @@ function cs_sync_error(array $res): string
     return is_string($res['json']['error'] ?? null) ? $res['json']['error'] : 'the sidecar answered HTTP ' . $res['code'];
 }
 
+/** The pages' stylesheet and script, each addressed with a hash of its content. FPP's web server lets
+ *  browsers keep plugin files for a year, so a fixed address would keep running the old script after
+ *  an update; a new hash is a new address. They live in assets/, not js/ or css/, because FPP adds
+ *  those folders to every plugin page itself, at fixed addresses. */
+function cs_asset_tags(string $pluginDir): string
+{
+    $out = '';
+    foreach (['assets/carolsync.css' => '<link rel="stylesheet" href="%s">', 'assets/carolsync.js' => '<script src="%s"></script>'] as $file => $tag) {
+        $hash = is_file($pluginDir . '/' . $file) ? hash_file('sha256', $pluginDir . '/' . $file) : '';
+        $url = '/plugin.php?plugin=' . CS_PLUGIN . '&file=' . $file . '&nopage=1&v=' . substr($hash ?: 'missing', 0, 12);
+        $out .= sprintf($tag, htmlspecialchars($url, ENT_QUOTES)) . "\n";
+    }
+    return $out;
+}
+
 /** What the pages need, in one round: /status, then /healthz and /api/sync if it answered. */
 function cs_fetch(callable $http, ?string $address, ?string $token): array
 {
