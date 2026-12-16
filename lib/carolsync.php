@@ -280,13 +280,23 @@ function cs_curl(string $method, string $url, ?string $token, ?string $body): ar
 /** One call to the sidecar: ['code', 'json' (array or null), 'error' (string or null)]. */
 function cs_call(callable $http, string $address, ?string $token, string $method, string $path, ?array $body = null): array
 {
-    [$code, $raw, $err] = $http($method, $address . $path, $token, $body === null ? null : json_encode($body));
+    $sent = $body === null ? null : ($body === [] ? '{}' : json_encode($body));       // an empty body is an object
+    [$code, $raw, $err] = $http($method, $address . $path, $token, $sent);
     $json = null;
     if ($err === null && is_string($raw) && $raw !== '') {
         $decoded = json_decode($raw, true);
         $json = is_array($decoded) ? $decoded : null;
     }
     return ['code' => $code, 'json' => $json, 'error' => $err];
+}
+
+/** The message to show when the sidecar refused a sync change (cs_call's result). */
+function cs_sync_error(array $res): string
+{
+    if ($res['code'] === 404) {
+        return 'This CarolSync can\'t save from here. Update it, or save on its own web page.';
+    }
+    return is_string($res['json']['error'] ?? null) ? $res['json']['error'] : 'the sidecar answered HTTP ' . $res['code'];
 }
 
 /** What the pages need, in one round: /status, then /healthz and /api/sync if it answered. */
@@ -493,8 +503,9 @@ function cs_health(array $r): array
     $sync = $r['sync']['json'] ?? null;
     if (($r['sync']['code'] ?? 0) === 200 && is_array($sync)) {
         if (($sync['source'] ?? '') === 'web') {
-            $add('info', 'The sync offset was changed here and is not in config.yaml.',
-                'Copy the value into sync.face_offset_ms to keep it after a restart.');
+            $add('info', 'The sync offset is not saved: a restart goes back to config.yaml.',
+                ($sync['can_save'] ?? false) === true ? 'Press Save in the Sync section to keep it.'
+                    : 'Set sync.face_offset_ms in config.yaml to keep it.');
         }
         if (array_key_exists('budget_ok', $sync) && $sync['budget_ok'] === false) {
             $add('warning', 'The sync offset leaves the separator too little time.', 'Raise sync.delay_ms or lower the offset.');
@@ -733,6 +744,7 @@ function cs_view(array $r): array
             'source' => $str($sync['source'] ?? null),
             'min_ms' => $num($sync['min_ms'] ?? null),
             'max_ms' => $num($sync['max_ms'] ?? null),
+            'can_save' => ($sync['can_save'] ?? false) === true,
         ];
     }
     return $view;
