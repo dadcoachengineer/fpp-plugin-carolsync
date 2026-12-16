@@ -84,6 +84,11 @@ php tests/run.php
 
 No FPP or network needed: the sidecar is a fake HTTP function.
 
+## Help
+
+Questions, setups and ideas: [CarolSync Discussions](https://github.com/dadcoachengineer/carolsync/discussions).
+Something broken in the plugin: [open an issue](https://github.com/dadcoachengineer/fpp-plugin-carolsync/issues).
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

@@ -6,21 +6,25 @@
   "homeURL": "https://github.com/dadcoachengineer/carolsync",
   "srcURL": "https://github.com/dadcoachengineer/fpp-plugin-carolsync.git",
   "bugURL": "https://github.com/dadcoachengineer/fpp-plugin-carolsync/issues",
+  "iconURL": "https://raw.githubusercontent.com/dadcoachengineer/fpp-plugin-carolsync/main/icon.png",
   "allowUpdates": 1,
   "releaseNotesStyle": "gitHistory",
   "privacy": {
     "summary": "Talks only to the CarolSync sidecar at the address you enter, usually on your own network. Nothing goes to the internet.",
     "sends": [
-      "The saved access token, as a Bearer header, to the sidecar address you enter"
+      {
+        "to": "http://the CarolSync sidecar address you enter",
+        "what": "the access code you saved, and the sync and setup changes you make",
+        "why": "to show the sidecar's status and let you control it",
+        "alwaysOn": false
+      }
     ],
     "collects": [],
     "sensors": [],
     "remoteAccess": "none",
-    "systemChanges": [
-      "Stores the sidecar address, access token and trusted host names in plugindata/fpp-plugin-carolsync/connection.json (mode 0600)"
-    ],
+    "systemChanges": [],
     "closedCode": false,
-    "other": "Reads After Hours Music's settings (plugindata/fpp-after-hours-config.json and the stream it plays now) to check that it plays CarolSync's stream, and may look up that stream's host name on your network to compare it. Never changes them."
+    "other": "Reads After Hours Music's settings (its plugindata config and the stream it plays now) to check that it plays CarolSync's stream, and may look up that stream's host name on your network to compare. Never changes them. The saved connection (address, access code, trusted host names) is kept in this plugin's own plugindata folder (mode 0600) and removed on uninstall (kept across a Reinstall)."
   },
   "versions": [
     {
