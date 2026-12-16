@@ -1,3 +1,4 @@
+<?php require_once __DIR__ . '/lib/carolsync.php'; echo cs_asset_tags(__DIR__); ?>
 <div class="cs" id="cs-status">
   <nav class="cs-toolbar" aria-label="CarolSync actions">
     <button type="button" class="btn btn-sm btn-outline-secondary cs-tool" id="cs-refresh">

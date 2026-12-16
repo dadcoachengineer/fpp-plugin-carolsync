@@ -504,5 +504,24 @@ rmdir("$plugins/fpp-after-hours");
 rmdir($plugins);
 rmdir($media);
 
+// ---- page assets: addressed by content, so an update is fetched again ----
+$dir = sys_get_temp_dir() . '/cs-assets-' . getmypid();
+mkdir($dir . '/assets', 0700, true);
+file_put_contents($dir . '/assets/carolsync.css', 'a{}');
+file_put_contents($dir . '/assets/carolsync.js', 'one();');
+$tags = cs_asset_tags($dir);
+check('assets: a stylesheet and a script', substr_count($tags, '<link rel="stylesheet"') === 1 && substr_count($tags, '<script src=') === 1);
+check('assets: from assets/, not the folders FPP adds itself', strpos($tags, 'file=assets/carolsync.js') !== false && strpos($tags, 'file=js/') === false);
+check('assets: the address is escaped', strpos($tags, '&amp;nopage=1') !== false && strpos($tags, '&nopage') === false);
+same('assets: the script is addressed by its content', 1, substr_count($tags, '&amp;v=' . substr(hash('sha256', 'one();'), 0, 12)));
+file_put_contents($dir . '/assets/carolsync.js', 'two();');
+$again = cs_asset_tags($dir);
+check('assets: a changed script gets a new address', $again !== $tags && strpos($again, substr(hash('sha256', 'two();'), 0, 12)) !== false);
+check('assets: an unchanged stylesheet keeps its address', strpos($again, substr(hash('sha256', 'a{}'), 0, 12)) !== false);
+unlink($dir . '/assets/carolsync.css');
+unlink($dir . '/assets/carolsync.js');
+rmdir($dir . '/assets');
+rmdir($dir);
+
 echo "$count checks, $failures failed\n";
 exit($failures ? 1 : 0);
