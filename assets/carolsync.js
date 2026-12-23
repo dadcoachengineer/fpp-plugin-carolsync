@@ -98,7 +98,10 @@
     var link = $('cs-state-link');
     if (link) {
       link.hidden = !state.link;
-      if (state.link) { link.href = state.link.href; link.textContent = state.link.text; }
+      if (state.link) {
+        if (/^https:\/\//.test(state.link.href || '')) link.href = state.link.href;
+        link.textContent = state.link.text;
+      }
     }
   }
 
@@ -302,7 +305,7 @@
 
   // want: the value to send next; latest: the last value asked for, until every change is sent;
   // saveAfter: Save pressed, to send once the changes before it are in.
-  var current = { sync: null, editing: false, sending: false, want: null, latest: null, saveAfter: false };
+  var current = { sync: null, editing: false, sending: false, want: null, latest: null, saveAfter: false, wroteAt: 0 };
 
   function renderStatus(view) {
     $('cs-untrusted').hidden = true;
@@ -371,7 +374,7 @@
         current.want = null; current.latest = null; current.saveAfter = false; current.editing = false;
         if (!showUntrusted(e)) setText('cs-sync-error', e.message);
       })
-      .then(function () { current.sending = false; pumpSync(); });
+      .then(function () { current.sending = false; current.wroteAt = Date.now(); pumpSync(); });
   }
 
   function setOffset(ms) {
@@ -404,9 +407,16 @@
     var range = $('cs-sync-range');
     range.addEventListener('input', function () { current.editing = true; setText('cs-offset', syncMs(Number(range.value))); });
     range.addEventListener('change', function () { setOffset(clampOffset(Number(range.value))); });     // on release
+    // Dragged back to where it started: no change event, so stop holding the display here.
+    ['pointerup', 'blur'].forEach(function (ev) {
+      range.addEventListener(ev, function () {
+        setTimeout(function () { if (current.want == null && !current.sending) current.editing = false; }, 0);
+      });
+    });
     $('cs-sync-input').addEventListener('change', function (e) {
       var v = Number(e.target.value);
       if (e.target.value === '' || !isFinite(v)) { setText('cs-sync-error', 'Enter a number of milliseconds.'); return; }
+      e.target.value = clampOffset(v);
       setOffset(clampOffset(v));
     });
     $('cs-sync-reset').addEventListener('click', function () {
@@ -425,7 +435,11 @@
       if (stopped || document.visibilityState === 'hidden') return;
       var started = Date.now();
       request('GET', 'status')
-        .then(renderStatus)
+        .then(function (view) {
+          // asked before a sync change landed: its offset is older than the one on screen
+          if (started < current.wroteAt && current.sync) view.sync = current.sync;
+          renderStatus(view);
+        })
         .catch(function (e) {
           if (showUntrusted(e)) { stopped = true; return; }
           showState({ key: 'unreachable', label: 'No answer', headline: 'FPP did not answer.', body: e.message });
@@ -541,7 +555,7 @@
         setText('cs-find-status', '');
         $('cs-paired').hidden = false;
         result('Connected to ' + r.address + '.', true);
-        return request('GET', 'setup').then(applySetup).then(loadDebug);
+        return request('GET', 'setup').then(applySetup).then(loadDebug).catch(pairError);
       }
       if (r.status === 'denied' || r.status === 'expired') {
         stopPairing();
