@@ -1,5 +1,6 @@
-<?php require_once __DIR__ . '/lib/carolsync.php'; echo cs_asset_tags(__DIR__); ?>
-<div class="cs" id="cs-status">
+<?php require_once __DIR__ . '/lib/carolsync.php'; echo carolsync_asset_tags(__DIR__); ?>
+<div class="cs" id="cs-status" data-setup-url="<?= htmlspecialchars(CAROLSYNC_SETUP_URL, ENT_QUOTES) ?>"
+  data-cpu-cores="<?= carolsync_cpu_cores() ?>">
   <nav class="cs-toolbar" aria-label="CarolSync actions">
     <button type="button" class="btn btn-sm btn-outline-secondary cs-tool" id="cs-refresh">
       <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 4v5h-5"/></svg>Refresh
@@ -25,6 +26,7 @@
     </span>
     <h2 class="cs-headline" id="cs-headline">Checking the sidecar…</h2>
     <p class="cs-muted" id="cs-body"></p>
+    <a id="cs-state-link" target="_blank" rel="noopener noreferrer" hidden></a>
   </header>
 
   <section class="cs-section" aria-labelledby="cs-h-health">
@@ -41,8 +43,9 @@
   </section>
 
   <section class="cs-section" id="cs-props-section" aria-labelledby="cs-h-props" hidden>
-    <h3 class="cs-h" id="cs-h-props">Props <span class="cs-muted cs-h-note" id="cs-singers"></span></h3>
-    <div class="cs-faces" id="cs-faces" aria-label="Each prop as it looks in your show"></div>
+    <h3 class="cs-h" id="cs-h-props">Props <span class="cs-muted cs-h-note" id="cs-singers"></span>
+      <button type="button" class="btn btn-sm btn-outline-secondary cs-h-action" id="cs-faces-toggle" aria-pressed="false">Show preview</button></h3>
+    <div class="cs-faces" id="cs-faces" aria-label="Each prop as it looks in your show" hidden></div>
     <p class="cs-muted cs-small" id="cs-faces-note" hidden></p>
     <div class="table-responsive">
       <table class="table table-sm align-middle cs-table">

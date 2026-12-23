@@ -1,5 +1,5 @@
-<?php require_once __DIR__ . '/lib/carolsync.php'; echo cs_asset_tags(__DIR__); ?>
-<div class="cs" id="cs-setup">
+<?php require_once __DIR__ . '/lib/carolsync.php'; echo carolsync_asset_tags(__DIR__); ?>
+<div class="cs" id="cs-setup" data-setup-url="<?= htmlspecialchars(CAROLSYNC_SETUP_URL, ENT_QUOTES) ?>">
   <nav class="cs-toolbar" aria-label="CarolSync setup actions">
     <button type="submit" form="cs-form" class="btn btn-sm btn-outline-secondary cs-tool" id="cs-test" formnovalidate>
       <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 3h6"/><path d="M10 3v6L4.5 18.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.5L14 9V3"/></svg>Test
@@ -26,7 +26,9 @@
 
   <section class="cs-section" id="cs-connect" aria-labelledby="cs-h-connect">
     <h3 class="cs-h" id="cs-h-connect">Connect to CarolSync</h3>
-    <p class="cs-help">Find CarolSync on your network and connect with a code: nothing to copy and paste.</p>
+    <p class="cs-help">CarolSync runs on another computer on your network, not on FPP. If it isn't set up yet,
+      start with <a href="<?= htmlspecialchars(CAROLSYNC_SETUP_URL, ENT_QUOTES) ?>" target="_blank" rel="noopener noreferrer">its
+      setup instructions</a>. Then find it here and connect with a code: nothing to copy and paste.</p>
     <div class="cs-row cs-row-tight">
       <button type="button" class="btn btn-outline-secondary" id="cs-find">
         <svg class="cs-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>Find CarolSync
