@@ -63,13 +63,10 @@
 .cs-table { margin: 0; }
 .cs-table th { font-weight: 600; }
 .cs-col-icon { width: 2rem; text-align: center; }
-.cs-level {
+.cs-level {                                        /* colours: Bootstrap's text-bg-* classes */
   display: inline-flex; align-items: center; justify-content: center; width: 1.4rem; height: 1.4rem;
-  border-radius: 50%; font-family: var(--cs-mono); font-size: 0.8rem; font-weight: 700; color: #fff;
+  border-radius: 50%; font-family: var(--cs-mono); font-size: 0.8rem; font-weight: 700;
 }
-tr[data-level="error"] .cs-level { background: var(--cs-bad); }
-tr[data-level="warning"] .cs-level { background: var(--cs-warn); color: #212529; }
-tr[data-level="info"] .cs-level { background: var(--cs-info); color: #212529; }
 
 .cs-mono { font-family: var(--cs-mono); font-size: 0.85rem; }
 .cs-now { font-weight: 600; border: 1px solid currentColor; background: transparent; }
@@ -80,9 +77,9 @@ tr[data-level="info"] .cs-level { background: var(--cs-info); color: #212529; }
 .cs-offset-now { margin: 0 0 0.25rem; }
 .cs-offset-now output { font-family: var(--cs-mono); font-size: 1.6rem; font-weight: 600; }
 .cs-sync-range { display: block; width: 100%; max-width: 32rem; margin: 0.25rem 0 0.75rem; }
-.cs-sync.btn-group { display: inline-flex; width: auto; max-width: 100%; }
-.cs-sync .btn { flex: 0 0 auto; min-width: 3.5rem; min-height: 2.75rem; }
-.cs-sync .cs-sync-input { width: 7rem; flex: 0 0 auto; min-height: 2.75rem; text-align: center;
+.cs-sync.btn-group { display: inline-flex; width: 100%; max-width: 24rem; }
+.cs-sync .btn { flex: 1 1 0; min-width: 0; min-height: 2.75rem; padding-left: 0.25rem; padding-right: 0.25rem; }
+.cs-sync .cs-sync-input { flex: 1.6 1 0; width: auto; min-width: 0; min-height: 2.75rem; text-align: center;
   font-family: var(--cs-mono); border-radius: 0; border: 1px solid var(--bs-secondary, #6c757d); }
 .cs-sync-note-unsaved { color: var(--bs-warning-text-emphasis, #997404); font-weight: 600; }
 .cs-sync-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin: 0.25rem 0; }
@@ -116,7 +113,7 @@ tr[data-level="info"] .cs-level { background: var(--cs-info); color: #212529; }
 /* face preview: a dark backdrop in either theme, like the yard at night */
 .cs .cs-faces { display: flex; flex-wrap: wrap; gap: 1rem; margin: .25rem 0 1rem; align-items: flex-end; }
 .cs .cs-face { margin: 0; text-align: center; }
-.cs .cs-face canvas { display: block; background: #0b0f13; border-radius: 6px; padding: 6px; box-sizing: content-box; }
+.cs .cs-face canvas { display: block; background: var(--bs-gray-900, black); border-radius: 6px; padding: 6px; box-sizing: content-box; }
 .cs .cs-face figcaption { font-size: .85rem; margin-top: .3rem; }
 .cs .cs-face-dark canvas { opacity: .45; }
 
@@ -125,7 +122,10 @@ tr[data-level="info"] .cs-level { background: var(--cs-info); color: #212529; }
 .cs-found:empty { display: none; }
 .cs-found-item { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .cs-inline-status { margin: 0 0 0 0.75rem; align-self: center; }
-.cs-pairing { display: flex; gap: 1.25rem; align-items: center; max-width: 43.5rem; }
+.cs-pairing { display: flex; flex-wrap: wrap; gap: 0.75rem 1.25rem; align-items: center; max-width: 43.5rem; }
+.cs-pairing > div { min-width: 0; flex: 1 1 14rem; }
+.cs-pairing > .cs-pair-code-box { flex: 0 0 auto; }
+#cs-pair-link { overflow-wrap: anywhere; }
 .cs-pairing[hidden] { display: none; }
 .cs-pair-code-box { display: flex; flex-direction: column; align-items: center; }
 .cs-pair-code { font: 700 2rem ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: 0.2em; }

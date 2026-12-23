@@ -4,21 +4,23 @@
 // Nothing here touches FPP globals. api.php passes in paths, request headers and an HTTP function,
 // so tests/run.php can drive every branch without FPP or a network.
 
-const CS_PLUGIN = 'fpp-plugin-carolsync';
-const CS_TIMEOUT_S = 2;
-const CS_MAX_BODY = 262144;
-const CS_TOKEN_MIN = 16;
-const CS_TOKEN_MAX = 512;
-const CS_MAX_TRUSTED = 16;
-const CS_BACKLOG_DEGRADED_S = 1.0;
-const CS_HOST_RE = '[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*|\[[0-9a-f:.]+\]';
+const CAROLSYNC_PLUGIN = 'fpp-plugin-carolsync';
+/** Where to get the CarolSync server itself: the plugin does nothing without it. */
+const CAROLSYNC_SETUP_URL = 'https://github.com/dadcoachengineer/carolsync#set-it-up';
+const CAROLSYNC_TIMEOUT_S = 2;
+const CAROLSYNC_MAX_BODY = 262144;
+const CAROLSYNC_TOKEN_MIN = 16;
+const CAROLSYNC_TOKEN_MAX = 512;
+const CAROLSYNC_MAX_TRUSTED = 16;
+const CAROLSYNC_BACKLOG_DEGRADED_S = 1.0;
+const CAROLSYNC_HOST_RE = '[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*|\[[0-9a-f:.]+\]';
 // Names a DNS-rebinding page cannot use: they are not delegated in public DNS.
-const CS_PRIVATE_SUFFIXES = ['.local', '.lan', '.home', '.home.arpa', '.internal', '.localdomain', '.localhost'];
+const CAROLSYNC_PRIVATE_SUFFIXES = ['.local', '.lan', '.home', '.home.arpa', '.internal', '.localdomain', '.localhost'];
 
 // ---- input checks ----
 
 /** [address, null] or [null, error]. Only scheme://host[:port]: no credentials, path or query. */
-function cs_normalize_address(string $raw): array
+function carolsync_normalize_address(string $raw): array
 {
     $s = trim($raw);
     if ($s === '') {
@@ -42,20 +44,20 @@ function cs_normalize_address(string $raw): array
         return [null, 'The port must be between 1 and 65535'];
     }
     // parse_url accepts hosts like "a\b", "<img>" or "a:1:2"; the whole address must also match this.
-    if (!preg_match('#^https?://(' . CS_HOST_RE . ')(:[0-9]{1,5})?/?$#i', $s)) {
+    if (!preg_match('#^https?://(' . CAROLSYNC_HOST_RE . ')(:[0-9]{1,5})?/?$#i', $s)) {
         return [null, 'That is not an address. Use http://host:port with letters, digits, dots and hyphens'];
     }
     return [strtolower($u['scheme']) . '://' . strtolower($u['host']) . ($port !== null ? ':' . $port : ''), null];
 }
 
 /** null if the token is acceptable, else why not. Mirrors the sidecar's 16 character minimum. */
-function cs_token_error(string $token): ?string
+function carolsync_token_error(string $token): ?string
 {
     $len = strlen($token);
-    if ($len < CS_TOKEN_MIN) {
-        return 'The token is shorter than ' . CS_TOKEN_MIN . ' characters; paste the whole CAROLSYNC_TOKEN';
+    if ($len < CAROLSYNC_TOKEN_MIN) {
+        return 'The token is shorter than ' . CAROLSYNC_TOKEN_MIN . ' characters; paste the whole CAROLSYNC_TOKEN';
     }
-    if ($len > CS_TOKEN_MAX || preg_match('/[\x00-\x20\x7f]/', $token)) {
+    if ($len > CAROLSYNC_TOKEN_MAX || preg_match('/[\x00-\x20\x7f]/', $token)) {
         return 'The token has spaces or control characters; paste only the value of CAROLSYNC_TOKEN';
     }
     return null;
@@ -63,7 +65,7 @@ function cs_token_error(string $token): ?string
 
 /** The host part of a Host header or a name a user typed, lowercased, without port or final dot;
  *  null if it is not a plain hostname or bracketed IPv6 address. */
-function cs_host_name(string $raw): ?string
+function carolsync_host_name(string $raw): ?string
 {
     $h = strtolower(trim($raw));
     if (preg_match('/^(\[[0-9a-f:.]+\])(:[0-9]+)?$/', $h, $m)) {
@@ -71,15 +73,15 @@ function cs_host_name(string $raw): ?string
     }
     $h = preg_replace('/:[0-9]+$/', '', $h);
     $h = rtrim($h, '.');
-    if ($h === '' || strlen($h) > 253 || !preg_match('/^(' . CS_HOST_RE . ')$/', $h)) {
+    if ($h === '' || strlen($h) > 253 || !preg_match('/^(' . CAROLSYNC_HOST_RE . ')$/', $h)) {
         return null;
     }
     return $h;
 }
 
 /** True for a name a DNS-rebinding page cannot produce: an IP literal, a single-label name, or a name
- *  under a suffix that is not delegated in public DNS. Takes cs_host_name() output. */
-function cs_host_is_private(string $name): bool
+ *  under a suffix that is not delegated in public DNS. Takes carolsync_host_name() output. */
+function carolsync_host_is_private(string $name): bool
 {
     if ($name === '') {
         return false;
@@ -90,7 +92,7 @@ function cs_host_is_private(string $name): bool
     if ($name === 'localhost' || strpos($name, '.') === false) {
         return true;
     }
-    foreach (CS_PRIVATE_SUFFIXES as $suffix) {
+    foreach (CAROLSYNC_PRIVATE_SUFFIXES as $suffix) {
         if (substr($name, -strlen($suffix)) === $suffix) {
             return true;
         }
@@ -103,42 +105,42 @@ function cs_host_is_private(string $name): bool
 // It lives in media/plugindata, which FPP's file and config APIs do not serve, and not in FPP's
 // plugin settings, which /api/plugin/<name>/settings/<key> lets any page rewrite.
 
-function cs_conn_path(string $dataDir): string
+function carolsync_conn_path(string $dataDir): string
 {
     return rtrim($dataDir, '/') . '/connection.json';
 }
 
-function cs_empty_conn(): array
+function carolsync_empty_conn(): array
 {
     return ['address' => null, 'token' => null, 'trusted_hosts' => []];
 }
 
-function cs_load_conn(string $dataDir): array
+function carolsync_load_conn(string $dataDir): array
 {
-    $path = cs_conn_path($dataDir);
+    $path = carolsync_conn_path($dataDir);
     $raw = is_file($path) ? @file_get_contents($path, false, null, 0, 65536) : false;
     $d = is_string($raw) ? json_decode($raw, true) : null;
-    $c = cs_empty_conn();
+    $c = carolsync_empty_conn();
     if (!is_array($d)) {
         return $c;
     }
-    if (is_string($d['address'] ?? null) && cs_normalize_address($d['address'])[0] === $d['address']) {
+    if (is_string($d['address'] ?? null) && carolsync_normalize_address($d['address'])[0] === $d['address']) {
         $c['address'] = $d['address'];
     }
-    if (is_string($d['token'] ?? null) && cs_token_error($d['token']) === null) {
+    if (is_string($d['token'] ?? null) && carolsync_token_error($d['token']) === null) {
         $c['token'] = $d['token'];
     }
     foreach ((is_array($d['trusted_hosts'] ?? null) ? $d['trusted_hosts'] : []) as $h) {
-        if (is_string($h) && cs_host_name($h) === $h && !in_array($h, $c['trusted_hosts'], true)) {
+        if (is_string($h) && carolsync_host_name($h) === $h && !in_array($h, $c['trusted_hosts'], true)) {
             $c['trusted_hosts'][] = $h;
         }
     }
     return $c;
 }
 
-function cs_save_conn(string $dataDir, array $conn): bool
+function carolsync_save_conn(string $dataDir, array $conn): bool
 {
-    return cs_write_private($dataDir, cs_conn_path($dataDir), [
+    return carolsync_write_private($dataDir, carolsync_conn_path($dataDir), [
         'address' => $conn['address'] ?? null,
         'token' => $conn['token'] ?? null,
         'trusted_hosts' => array_values($conn['trusted_hosts'] ?? []),
@@ -146,7 +148,7 @@ function cs_save_conn(string $dataDir, array $conn): bool
 }
 
 /** Write JSON to $path in $dataDir, readable only by this user, in one step (rename). */
-function cs_write_private(string $dataDir, string $path, array $data): bool
+function carolsync_write_private(string $dataDir, string $path, array $data): bool
 {
     if (!is_dir($dataDir) && !@mkdir($dataDir, 0700, true)) {
         return false;
@@ -172,16 +174,16 @@ function cs_write_private(string $dataDir, string $path, array $data): bool
 /** null if the request may proceed, else [http code, message, extra fields]. FPP's /api has no auth and
  *  answers any origin, so: the Host must be a private name or one the admin trusted, a browser Origin
  *  must be FPP's own, and writes must be JSON. */
-function cs_request_refusal(array $server, bool $write, array $trusted): ?array
+function carolsync_request_refusal(array $server, bool $write, array $trusted): ?array
 {
     $hostHeader = strtolower(trim($server['HTTP_HOST'] ?? ''));
-    $name = cs_host_name($hostHeader);
+    $name = carolsync_host_name($hostHeader);
     if ($name === null) {
         return [403, 'this request has no usable Host header', []];
     }
-    if (!cs_host_is_private($name) && !in_array($name, $trusted, true)) {
+    if (!carolsync_host_is_private($name) && !in_array($name, $trusted, true)) {
         return [403, "FPP was opened as $name, which CarolSync does not trust yet",
-            ['code' => 'untrusted_host', 'host' => $name, 'approve_url' => cs_approve_url($server, $name)]];
+            ['code' => 'untrusted_host', 'host' => $name, 'approve_url' => carolsync_approve_url($server, $name)]];
     }
     $origin = $server['HTTP_ORIGIN'] ?? null;
     if ($origin !== null) {
@@ -202,14 +204,14 @@ function cs_request_refusal(array $server, bool $write, array $trusted): ?array
 
 /** True when the request came in under a private name: only those may change the trusted list, so a
  *  rebinding page under a public name can never trust itself. */
-function cs_request_is_private(array $server): bool
+function carolsync_request_is_private(array $server): bool
 {
-    $name = cs_host_name(strtolower(trim($server['HTTP_HOST'] ?? '')));
-    return $name !== null && cs_host_is_private($name);
+    $name = carolsync_host_name(strtolower(trim($server['HTTP_HOST'] ?? '')));
+    return $name !== null && carolsync_host_is_private($name);
 }
 
 /** The setup page at this FPP's own IP, where the admin can trust $name. null if the IP is unknown. */
-function cs_approve_url(array $server, string $name): ?string
+function carolsync_approve_url(array $server, string $name): ?string
 {
     $ip = $server['SERVER_ADDR'] ?? '';
     if (filter_var($ip, FILTER_VALIDATE_IP) === false) {
@@ -220,11 +222,11 @@ function cs_approve_url(array $server, string $name): ?string
     $port = (int)($server['SERVER_PORT'] ?? 0);
     $default = $scheme === 'https' ? 443 : 80;
     return $scheme . '://' . $host . ($port && $port !== $default ? ':' . $port : '') .
-        '/plugin.php?plugin=' . CS_PLUGIN . '&page=setup.php&trust=' . rawurlencode($name);
+        '/plugin.php?plugin=' . CAROLSYNC_PLUGIN . '&page=setup.php&trust=' . rawurlencode($name);
 }
 
 /** The decoded JSON object body, or null. */
-function cs_json_body(string $raw): ?array
+function carolsync_json_body(string $raw): ?array
 {
     if (strlen($raw) > 4096) {
         return null;
@@ -236,7 +238,7 @@ function cs_json_body(string $raw): ?array
 // ---- the proxy ----
 
 /** [code, body, error]: code 0 and an error when no HTTP answer came back. */
-function cs_curl(string $method, string $url, ?string $token, ?string $body): array
+function carolsync_curl(string $method, string $url, ?string $token, ?string $body): array
 {
     $ch = curl_init($url);
     $headers = ['Accept: application/json'];
@@ -252,15 +254,15 @@ function cs_curl(string $method, string $url, ?string $token, ?string $body): ar
     curl_setopt_array($ch, [
         CURLOPT_CUSTOMREQUEST => $method,
         CURLOPT_HTTPHEADER => $headers,
-        CURLOPT_CONNECTTIMEOUT => CS_TIMEOUT_S,
-        CURLOPT_TIMEOUT => CS_TIMEOUT_S,
+        CURLOPT_CONNECTTIMEOUT => CAROLSYNC_TIMEOUT_S,
+        CURLOPT_TIMEOUT => CAROLSYNC_TIMEOUT_S,
         CURLOPT_FOLLOWLOCATION => false,
         CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
         CURLOPT_PROXY => '',                    // never via an http_proxy from the environment
         CURLOPT_NOPROXY => '*',
-        CURLOPT_MAXFILESIZE => CS_MAX_BODY,
+        CURLOPT_MAXFILESIZE => CAROLSYNC_MAX_BODY,
         CURLOPT_WRITEFUNCTION => function ($ch, $chunk) use (&$received, &$tooLarge) {
-            if (strlen($received) + strlen($chunk) > CS_MAX_BODY) {
+            if (strlen($received) + strlen($chunk) > CAROLSYNC_MAX_BODY) {
                 $tooLarge = true;
                 return 0;                       // aborts the transfer
             }
@@ -278,7 +280,7 @@ function cs_curl(string $method, string $url, ?string $token, ?string $body): ar
 }
 
 /** One call to the sidecar: ['code', 'json' (array or null), 'error' (string or null)]. */
-function cs_call(callable $http, string $address, ?string $token, string $method, string $path, ?array $body = null): array
+function carolsync_call(callable $http, string $address, ?string $token, string $method, string $path, ?array $body = null): array
 {
     $sent = $body === null ? null : ($body === [] ? '{}' : json_encode($body));       // an empty body is an object
     [$code, $raw, $err] = $http($method, $address . $path, $token, $sent);
@@ -290,8 +292,8 @@ function cs_call(callable $http, string $address, ?string $token, string $method
     return ['code' => $code, 'json' => $json, 'error' => $err];
 }
 
-/** The message to show when the sidecar refused a sync change (cs_call's result). */
-function cs_sync_error(array $res): string
+/** The message to show when the sidecar refused a sync change (carolsync_call's result). */
+function carolsync_sync_error(array $res): string
 {
     if ($res['code'] === 404) {
         return 'This CarolSync can\'t save from here. Update it, or save on its own web page.';
@@ -303,42 +305,42 @@ function cs_sync_error(array $res): string
  *  browsers keep plugin files for a year, so a fixed address would keep running the old script after
  *  an update; a new hash is a new address. They live in assets/, not js/ or css/, because FPP adds
  *  those folders to every plugin page itself, at fixed addresses. */
-function cs_asset_tags(string $pluginDir): string
+function carolsync_asset_tags(string $pluginDir): string
 {
     $out = '';
     foreach (['assets/carolsync.css' => '<link rel="stylesheet" href="%s">', 'assets/carolsync.js' => '<script src="%s"></script>'] as $file => $tag) {
         $hash = is_file($pluginDir . '/' . $file) ? hash_file('sha256', $pluginDir . '/' . $file) : '';
-        $url = '/plugin.php?plugin=' . CS_PLUGIN . '&file=' . $file . '&nopage=1&v=' . substr($hash ?: 'missing', 0, 12);
+        $url = '/plugin.php?plugin=' . CAROLSYNC_PLUGIN . '&file=' . $file . '&nopage=1&v=' . substr($hash ?: 'missing', 0, 12);
         $out .= sprintf($tag, htmlspecialchars($url, ENT_QUOTES)) . "\n";
     }
     return $out;
 }
 
 /** What the pages need, in one round: /status, then /healthz and /api/sync if it answered. */
-function cs_fetch(callable $http, ?string $address, ?string $token): array
+function carolsync_fetch(callable $http, ?string $address, ?string $token): array
 {
     $r = ['configured' => $address !== null && $token !== null, 'address' => $address];
     if (!$r['configured']) {
         return $r;
     }
-    $r['status'] = cs_call($http, $address, $token, 'GET', '/status');
+    $r['status'] = carolsync_call($http, $address, $token, 'GET', '/status');
     if ($r['status']['code'] === 200) {
-        $r['healthz'] = cs_call($http, $address, $token, 'GET', '/healthz');
-        $r['sync'] = cs_call($http, $address, $token, 'GET', '/api/sync');
+        $r['healthz'] = carolsync_call($http, $address, $token, 'GET', '/healthz');
+        $r['sync'] = carolsync_call($http, $address, $token, 'GET', '/api/sync');
     }
     return $r;
 }
 
 // ---- the face preview: each prop's node grid once, its pixels several times a second ----
 
-const CS_MAX_GRID = 2000;
-const CS_MAX_NODES = 50000;
+const CAROLSYNC_MAX_GRID = 2000;
+const CAROLSYNC_MAX_NODES = 50000;
 
 /** /api/faces/layout, checked: {prop: {w, h, pts: [[node, row, col], ...]} or null}. A prop whose
  *  grid is malformed becomes null. null when the sidecar has no preview (before 0.3.1). */
-function cs_layout(callable $http, string $address, string $token): ?array
+function carolsync_layout(callable $http, string $address, string $token): ?array
 {
-    $r = cs_call($http, $address, $token, 'GET', '/api/faces/layout');
+    $r = carolsync_call($http, $address, $token, 'GET', '/api/faces/layout');
     if ($r['code'] !== 200 || !is_array($r['json'])) {
         return null;
     }
@@ -347,24 +349,24 @@ function cs_layout(callable $http, string $address, string $token): ?array
         if (!is_string($name) || $name === '' || strlen($name) > 128) {
             continue;
         }
-        $out[$name] = cs_clean_grid($g);
+        $out[$name] = carolsync_clean_grid($g);
     }
     return $out;
 }
 
-function cs_clean_grid($g): ?array
+function carolsync_clean_grid($g): ?array
 {
     if (!is_array($g) || !is_int($g['w'] ?? null) || !is_int($g['h'] ?? null) || !is_array($g['pts'] ?? null)) {
         return null;
     }
     [$w, $h, $pts] = [$g['w'], $g['h'], $g['pts']];
-    if ($w < 1 || $h < 1 || $w > CS_MAX_GRID || $h > CS_MAX_GRID || count($pts) > CS_MAX_NODES) {
+    if ($w < 1 || $h < 1 || $w > CAROLSYNC_MAX_GRID || $h > CAROLSYNC_MAX_GRID || count($pts) > CAROLSYNC_MAX_NODES) {
         return null;
     }
     $clean = [];
     foreach ($pts as $p) {
         if (!is_array($p) || count($p) < 3 || !is_int($p[0]) || !is_int($p[1]) || !is_int($p[2])
-            || $p[0] < 1 || $p[0] > CS_MAX_NODES || $p[1] < 0 || $p[1] >= $h || $p[2] < 0 || $p[2] >= $w) {
+            || $p[0] < 1 || $p[0] > CAROLSYNC_MAX_NODES || $p[1] < 0 || $p[1] >= $h || $p[2] < 0 || $p[2] >= $w) {
             return null;
         }
         $clean[] = [$p[0], $p[1], $p[2]];
@@ -374,9 +376,9 @@ function cs_clean_grid($g): ?array
 
 /** /api/faces, checked: {"px": {prop: base64 RGB or null}, "lit": {prop: bool}}. null when the
  *  sidecar has no preview or did not answer. */
-function cs_faces(callable $http, string $address, string $token): ?array
+function carolsync_faces(callable $http, string $address, string $token): ?array
 {
-    $r = cs_call($http, $address, $token, 'GET', '/api/faces');
+    $r = carolsync_call($http, $address, $token, 'GET', '/api/faces');
     if ($r['code'] !== 200 || !is_array($r['json']) || !is_array($r['json']['px'] ?? null)) {
         return null;
     }
@@ -386,21 +388,36 @@ function cs_faces(callable $http, string $address, string $token): ?array
         if (!is_string($name) || $name === '' || strlen($name) > 128) {
             continue;
         }
-        $ok = is_string($b64) && strlen($b64) <= CS_MAX_NODES * 4 && preg_match('#^[A-Za-z0-9+/]*={0,2}$#', $b64);
+        $ok = is_string($b64) && strlen($b64) <= CAROLSYNC_MAX_NODES * 4 && preg_match('#^[A-Za-z0-9+/]*={0,2}$#', $b64);
         $px[$name] = $ok ? $b64 : null;
         $lit[$name] = is_array($props[$name] ?? null) && ($props[$name]['lit'] ?? false) === true;
     }
     return ['px' => (object)$px, 'lit' => (object)$lit];
 }
 
+/**
+ * This FPP's CPU cores, from /proc/cpuinfo (0 when it can't tell). The status page polls more gently,
+ * and leaves the face preview off until asked, on a single-core board (Pi Zero, BeagleBone Black),
+ * where every request runs FPP's whole PHP API on the only core.
+ */
+function carolsync_cpu_cores(?string $cpuinfo = null): int
+{
+    if ($cpuinfo === null) {
+        $cpuinfo = is_readable('/proc/cpuinfo') ? (string) @file_get_contents('/proc/cpuinfo') : '';
+    }
+    return preg_match_all('/^processor\s*:/m', $cpuinfo);
+}
+
 // ---- states: checked in this order, the first that applies wins ----
 
-function cs_state(array $r): array
+function carolsync_state(array $r): array
 {
     $s = fn($key, $label, $headline, $body) => compact('key', 'label', 'headline', 'body');
 
     if (empty($r['configured'])) {
-        return $s('not_set_up', 'Not set up', 'Connect a sidecar.', 'No address or token saved yet.');
+        return $s('not_set_up', 'Not set up', 'Connect CarolSync.',
+            'CarolSync runs on another computer on your network. Set it up there, then connect it on the setup page.')
+            + ['link' => ['href' => CAROLSYNC_SETUP_URL, 'text' => 'How to set up CarolSync']];
     }
     $st = $r['status'] ?? ['code' => 0, 'json' => null, 'error' => 'not checked'];
     if ($st['code'] === 0) {
@@ -417,22 +434,22 @@ function cs_state(array $r): array
             'The saved address replied: ' . $why . '.');
     }
     $snap = $st['json'];
-    $failing = cs_failing($r);
+    $failing = carolsync_failing($r);
     if ($failing) {
         return $s('degraded', 'Degraded', 'Something in the pipeline is stalled.',
             'Failing: ' . implode(', ', $failing) . '. Mouths may be wrong or still until it recovers.');
     }
     $backlog = $snap['analysis']['backlog_s'] ?? null;
-    if (is_numeric($backlog) && $backlog > CS_BACKLOG_DEGRADED_S) {
+    if (is_numeric($backlog) && $backlog > CAROLSYNC_BACKLOG_DEGRADED_S) {
         return $s('degraded', 'Degraded', 'Audio is behind.',
             sprintf('Vocal analysis is %.1f s behind the stream. Mouths may lag until it catches up.', $backlog));
     }
-    if (cs_gate_closed($snap)) {
+    if (carolsync_gate_closed($snap)) {
         return $s('idle', 'Idle', 'Waiting for a playlist.',
-            'The gate is closed: no playlist in gate.playlists' . cs_playlists_suffix($snap) .
+            'The gate is closed: no playlist in gate.playlists' . carolsync_playlists_suffix($snap) .
             ' is playing, so the overlays are off.');
     }
-    $other = cs_ah_other_stream($r['after_hours'] ?? null, $snap, (string)($r['address'] ?? ''),
+    $other = carolsync_ah_other_stream($r['after_hours'] ?? null, $snap, (string)($r['address'] ?? ''),
         $r['resolve'] ?? 'gethostbyname');
     if ($other !== null) {
         return $s('degraded', 'Degraded', 'The audience hears another stream.',
@@ -441,20 +458,20 @@ function cs_state(array $r): array
     return $s('live', 'Live', 'Singing now.', 'Gate open, audio on time, FPP writes landing.');
 }
 
-function cs_gate_closed(array $snap): bool
+function carolsync_gate_closed(array $snap): bool
 {
     $g = $snap['gate'] ?? null;
     return is_array($g) && !empty($g['enabled']) && empty($g['open']);
 }
 
-function cs_playlists_suffix(array $snap): string
+function carolsync_playlists_suffix(array $snap): string
 {
     $names = array_values(array_filter(is_array($snap['gate']['playlists'] ?? null) ? $snap['gate']['playlists'] : [], 'is_string'));
     return $names ? ' (' . implode(', ', $names) . ')' : '';
 }
 
 /** Health checks that failed. Between shows a quiet stream and no FPP writes are expected. */
-function cs_failing(array $r): array
+function carolsync_failing(array $r): array
 {
     $snap = $r['status']['json'] ?? [];
     $hz = $r['healthz']['json'] ?? null;
@@ -466,7 +483,7 @@ function cs_failing(array $r): array
             }
         }
     }
-    if (is_array($snap) && cs_gate_closed($snap)) {
+    if (is_array($snap) && carolsync_gate_closed($snap)) {
         $out = array_values(array_diff($out, ['audio', 'fpp']));
     }
     if (isset($r['healthz']) && $r['healthz']['code'] === 0) {
@@ -476,16 +493,17 @@ function cs_failing(array $r): array
 }
 
 /** The Health list: each problem with its level and the fix. Empty when nothing needs attention. */
-function cs_health(array $r): array
+function carolsync_health(array $r): array
 {
-    $st = cs_state($r);
+    $st = carolsync_state($r);
     $h = [];
-    $add = function ($level, $message, $fix) use (&$h) {
-        $h[] = compact('level', 'message', 'fix');
+    $add = function ($level, $message, $fix, $link = null) use (&$h) {
+        $h[] = compact('level', 'message', 'fix') + ($link ? ['link' => $link] : []);
     };
     switch ($st['key']) {
         case 'not_set_up':
-            $add('warning', 'CarolSync is not connected.', 'Use Connect to CarolSync on the setup page.');
+            $add('warning', 'CarolSync is not connected.', 'Set CarolSync up on another computer, then use Connect to CarolSync on the setup page.',
+                ['href' => CAROLSYNC_SETUP_URL, 'text' => 'How to set up CarolSync']);
             return $h;
         case 'unreachable':
             $add('error', $st['body'], 'Check that the sidecar is running and that server.host is 0.0.0.0, not 127.0.0.1.');
@@ -500,11 +518,11 @@ function cs_health(array $r): array
         'analyzer' => 'Vocal analysis stopped. Restart the sidecar and check its log.',
         'fpp' => 'The sidecar cannot write to FPP. Check fpp.host and that the overlay models exist.',
     ];
-    foreach (cs_failing($r) as $check) {
+    foreach (carolsync_failing($r) as $check) {
         $add('error', "Health check failing: $check.", $fixes[$check] ?? 'See the sidecar log.');
     }
     $backlog = $snap['analysis']['backlog_s'] ?? null;
-    if (is_numeric($backlog) && $backlog > CS_BACKLOG_DEGRADED_S) {
+    if (is_numeric($backlog) && $backlog > CAROLSYNC_BACKLOG_DEGRADED_S) {
         $add('warning', sprintf('Vocal analysis is %.1f s behind.', $backlog),
             'A busy GPU or a heavy separation mode. A lighter mode or a free GPU fixes it.');
     }
@@ -526,7 +544,7 @@ function cs_health(array $r): array
             $add('warning', 'The sync offset leaves the separator too little time.', 'Raise sync.delay_ms or lower the offset.');
         }
     }
-    foreach (cs_after_hours_health($r['after_hours'] ?? null, $snap, (string)($r['address'] ?? ''),
+    foreach (carolsync_after_hours_health($r['after_hours'] ?? null, $snap, (string)($r['address'] ?? ''),
                  $r['resolve'] ?? 'gethostbyname') as [$level, $message, $fix]) {
         $add($level, $message, $fix);
     }
@@ -535,18 +553,18 @@ function cs_health(array $r): array
 
 // ---- After Hours Music: the FPP plugin that plays CarolSync's stream. Read here, never changed. ----
 
-const CS_AH_PLUGIN = 'fpp-after-hours';
+const CAROLSYNC_AH_PLUGIN = 'fpp-after-hours';
 
 /** After Hours' saved settings and the address it plays now, from its files: installed (bool),
  * config (array or null), playing (URL, '' when stopped). */
-function cs_after_hours_read(string $mediaDir, string $pluginDir): array
+function carolsync_after_hours_read(string $mediaDir, string $pluginDir): array
 {
-    $data = rtrim($mediaDir, '/') . '/plugindata/' . CS_AH_PLUGIN;
-    $raw = @file_get_contents($data . '-config.json', false, null, 0, CS_MAX_BODY);
+    $data = rtrim($mediaDir, '/') . '/plugindata/' . CAROLSYNC_AH_PLUGIN;
+    $raw = @file_get_contents($data . '-config.json', false, null, 0, CAROLSYNC_MAX_BODY);
     $config = is_string($raw) ? json_decode($raw, true) : null;
     $playing = @file_get_contents($data . '-musicHost', false, null, 0, 4096);
     return [
-        'installed' => is_dir(rtrim($pluginDir, '/') . '/' . CS_AH_PLUGIN),
+        'installed' => is_dir(rtrim($pluginDir, '/') . '/' . CAROLSYNC_AH_PLUGIN),
         'config' => is_array($config) ? $config : null,
         'playing' => is_string($playing) ? trim($playing) : '',
     ];
@@ -554,7 +572,7 @@ function cs_after_hours_read(string $mediaDir, string $pluginDir): array
 
 /** CarolSync's stream as FPP should play it, [host, port, mount], from the sidecar's status: its
  * stream host, or else the host CarolSync was connected at. Null from a sidecar before 0.4.0. */
-function cs_stream_target(array $snap, string $address): ?array
+function carolsync_stream_target(array $snap, string $address): ?array
 {
     $s = $snap['stream'] ?? null;
     if (!is_array($s) || !is_int($s['port'] ?? null) || !is_string($s['mount'] ?? null)
@@ -568,7 +586,7 @@ function cs_stream_target(array $snap, string $address): ?array
     return [strtolower(trim($host, '[]')), $s['port'], $s['mount']];
 }
 
-function cs_stream_url(array $t): string
+function carolsync_stream_url(array $t): string
 {
     $host = strpos($t[0], ':') !== false ? '[' . $t[0] . ']' : $t[0];
     return 'http://' . $host . ':' . $t[1] . $t[2];
@@ -576,7 +594,7 @@ function cs_stream_url(array $t): string
 
 /** Whether url is CarolSync's stream: same port and path, and the same host by name or by address.
  * When a name does not resolve there is no telling, so it counts as a match (no false warning). */
-function cs_is_stream(string $url, array $t, callable $resolve): bool
+function carolsync_is_stream(string $url, array $t, callable $resolve): bool
 {
     $p = parse_url(trim($url));
     if (!is_array($p)) {
@@ -599,28 +617,28 @@ function cs_is_stream(string $url, array $t, callable $resolve): bool
     return $a === $b;
 }
 
-function cs_ah_active($v): bool
+function carolsync_ah_active($v): bool
 {
     return $v === true || $v === 1 || $v === '1' || $v === 'true';
 }
 
 /** After Hours problems, each [level, message, fix]. After Hours plays the reachable active stream
  * with the lowest priority number, at random among equals, and records the URL it plays. */
-function cs_after_hours_health(?array $ah, array $snap, string $address, callable $resolve): array
+function carolsync_after_hours_health(?array $ah, array $snap, string $address, callable $resolve): array
 {
     if ($ah === null) {
         return [];
     }
-    $t = cs_stream_target($snap, $address);
+    $t = carolsync_stream_target($snap, $address);
     if (empty($ah['installed'])) {
         return [['warning', 'After Hours Music is not installed, so FPP has nothing to play CarolSync\'s stream.',
             'Install After Hours Music from the Plugin Manager and add the stream '
-            . ($t ? cs_stream_url($t) : 'that CarolSync\'s setup wizard shows') . '.']];
+            . ($t ? carolsync_stream_url($t) : 'that CarolSync\'s setup wizard shows') . '.']];
     }
     if ($t === null) {
         return [];
     }
-    $want = cs_stream_url($t);
+    $want = carolsync_stream_url($t);
     $cfg = is_array($ah['config'] ?? null) ? $ah['config'] : [];
     if (($cfg['activeSource'] ?? 'internet') !== 'internet') {
         return [['warning', 'After Hours is set to play its own music files, not a stream.',
@@ -633,9 +651,9 @@ function cs_after_hours_health(?array $ah, array $snap, string $address, callabl
         if (!is_array($s) || !is_string($s['url'] ?? null)) {
             continue;
         }
-        $active = cs_ah_active($s['active'] ?? false);
+        $active = carolsync_ah_active($s['active'] ?? false);
         $prio = is_numeric($s['priority'] ?? null) ? (int)$s['priority'] : PHP_INT_MAX;
-        if (cs_is_stream($s['url'], $t, $resolve)) {
+        if (carolsync_is_stream($s['url'], $t, $resolve)) {
             $off = $off || !$active;
             $mine = $active ? min($mine ?? $prio, $prio) : $mine;
         } elseif ($active) {
@@ -652,11 +670,11 @@ function cs_after_hours_health(?array $ah, array $snap, string $address, callabl
         $before = array_column(array_filter($others, fn($o) => $o[1] < $mine), 0);
         $tied = array_column(array_filter($others, fn($o) => $o[1] === $mine), 0);
         if ($before) {
-            $out[] = ['warning', 'After Hours plays ' . cs_quote_list($before) . ' before CarolSync\'s stream.',
+            $out[] = ['warning', 'After Hours plays ' . carolsync_quote_list($before) . ' before CarolSync\'s stream.',
                 'In After Hours, move CarolSync\'s stream to the top, or turn the others off.'];
         }
         if ($tied) {
-            $out[] = ['warning', 'After Hours picks at random between CarolSync\'s stream and ' . cs_quote_list($tied) . '.',
+            $out[] = ['warning', 'After Hours picks at random between CarolSync\'s stream and ' . carolsync_quote_list($tied) . '.',
                 'In After Hours, move CarolSync\'s stream to the top, or turn the others off.'];
         }
     }
@@ -666,8 +684,8 @@ function cs_after_hours_health(?array $ah, array $snap, string $address, callabl
         if ($now === '') {
             $out[] = ['warning', 'CarolSync\'s playlist is playing, but After Hours is not.',
                 'Add a Command entry to the playlist: FPP After Hours Plugin - Start.'];
-        } elseif (!cs_is_stream($now, $t, $resolve)) {
-            $what = cs_ah_other_stream($ah, $snap, $address, $resolve) ?? 'another stream';
+        } elseif (!carolsync_is_stream($now, $t, $resolve)) {
+            $what = carolsync_ah_other_stream($ah, $snap, $address, $resolve) ?? 'another stream';
             $out[] = ['error', "After Hours is playing $what, not CarolSync's stream: the mouths will not match the sound.",
                 $mine !== null && !$before && !$tied
                     ? 'CarolSync\'s stream did not answer when After Hours started, so it played the next one. Restart the playlist.'
@@ -679,27 +697,27 @@ function cs_after_hours_health(?array $ah, array $snap, string $address, callabl
 
 /** While CarolSync's playlist plays and After Hours plays another address: that stream's name in
  * quotes, or "another stream". Null otherwise, and for a sidecar that does not report its stream. */
-function cs_ah_other_stream(?array $ah, array $snap, string $address, callable $resolve): ?string
+function carolsync_ah_other_stream(?array $ah, array $snap, string $address, callable $resolve): ?string
 {
     $g = $snap['gate'] ?? null;
     if ($ah === null || empty($ah['installed']) || !is_array($g) || empty($g['enabled']) || empty($g['open'])) {
         return null;
     }
-    $t = cs_stream_target($snap, $address);
+    $t = carolsync_stream_target($snap, $address);
     $now = (string)($ah['playing'] ?? '');
-    if ($t === null || $now === '' || cs_is_stream($now, $t, $resolve)) {
+    if ($t === null || $now === '' || carolsync_is_stream($now, $t, $resolve)) {
         return null;
     }
     $streams = $ah['config']['streams'] ?? null;
     foreach (is_array($streams) ? $streams : [] as $name => $st) {
         if (is_array($st) && is_string($st['url'] ?? null) && trim($st['url']) === $now) {
-            return cs_quote_list([(string)$name]);
+            return carolsync_quote_list([(string)$name]);
         }
     }
     return 'another stream';
 }
 
-function cs_quote_list(array $names): string
+function carolsync_quote_list(array $names): string
 {
     return implode(', ', array_map(fn($n) => '"' . $n . '"', $names));
 }
@@ -707,9 +725,9 @@ function cs_quote_list(array $names): string
 // ---- what the browser sees ----
 
 /** The fields the pages show, and nothing else (never the token or the raw reply). */
-function cs_view(array $r): array
+function carolsync_view(array $r): array
 {
-    $view = ['state' => cs_state($r), 'health' => cs_health($r)];
+    $view = ['state' => carolsync_state($r), 'health' => carolsync_health($r)];
     $snap = $r['status']['json'] ?? null;
     if (($r['status']['code'] ?? 0) !== 200 || !is_array($snap) || !isset($snap['version'])) {
         return $view;
@@ -766,9 +784,9 @@ function cs_view(array $r): array
 }
 
 /** Plain text for a bug report. The address is kept (the user pastes it themselves); the token never appears. */
-function cs_debug_report(array $r, array $versions, ?string $address, ?string $token): string
+function carolsync_debug_report(array $r, array $versions, ?string $address, ?string $token): string
 {
-    $view = cs_view($r);
+    $view = carolsync_view($r);
     $lines = ['CarolSync FPP plugin debug information'];
     foreach ($versions as $k => $v) {
         $lines[] = sprintf('%-14s %s', $k, $v);
@@ -805,11 +823,11 @@ function cs_debug_report(array $r, array $versions, ?string $address, ?string $t
 // Connect: POST /api/pair/request; both screens show the same code; after Allow in CarolSync's web
 // page, POST /api/pair/poll hands this FPP its own key once. The key is saved like a typed token.
 
-const CS_PORT = 8020;
-const CS_PAIR_TTL_S = 300;
+const CAROLSYNC_PORT = 8020;
+const CAROLSYNC_PAIR_TTL_S = 300;
 
 /** Private IPv4 addresses of this FPP, from net_get_interfaces()-style data. */
-function cs_local_ipv4(array $interfaces): array
+function carolsync_local_ipv4(array $interfaces): array
 {
     $out = [];
     foreach ($interfaces as $name => $iface) {
@@ -831,7 +849,7 @@ function cs_local_ipv4(array $interfaces): array
 }
 
 /** Every address on the /24 networks of $ips (this FPP's own addresses included: CarolSync may run here). */
-function cs_scan_targets(array $ips, int $max = 1024): array
+function carolsync_scan_targets(array $ips, int $max = 1024): array
 {
     $out = [];
     foreach ($ips as $ip) {
@@ -847,7 +865,7 @@ function cs_scan_targets(array $ips, int $max = 1024): array
 }
 
 /** A /healthz answer from CarolSync, as ['name', 'version', 'setup'], or null for anything else. */
-function cs_parse_hello(int $code, string $raw): ?array
+function carolsync_parse_hello(int $code, string $raw): ?array
 {
     if ($code !== 200 && $code !== 503) {
         return null;
@@ -864,7 +882,7 @@ function cs_parse_hello(int $code, string $raw): ?array
 }
 
 /** GET /healthz on many hosts at once: [address => [code, body]] for those that answered. */
-function cs_probe_many(array $hosts, int $port, float $timeout = 0.6): array
+function carolsync_probe_many(array $hosts, int $port, float $timeout = 0.6): array
 {
     $mh = curl_multi_init();
     $handles = [];
@@ -904,11 +922,11 @@ function cs_probe_many(array $hosts, int $port, float $timeout = 0.6): array
 }
 
 /** CarolSync servers among probe answers: [['address', 'name', 'version', 'setup'], ...], sorted. */
-function cs_found(array $answers): array
+function carolsync_found(array $answers): array
 {
     $out = [];
     foreach ($answers as $address => [$code, $raw]) {
-        $hello = cs_parse_hello((int)$code, (string)$raw);
+        $hello = carolsync_parse_hello((int)$code, (string)$raw);
         if ($hello !== null) {
             $out[] = ['address' => $address] + $hello;
         }
@@ -917,35 +935,35 @@ function cs_found(array $answers): array
     return $out;
 }
 
-function cs_pair_path(string $dataDir): string
+function carolsync_pair_path(string $dataDir): string
 {
     return rtrim($dataDir, '/') . '/pairing.json';
 }
 
 /** The pairing request in progress, or null (none, or expired). */
-function cs_load_pair(string $dataDir, int $now): ?array
+function carolsync_load_pair(string $dataDir, int $now): ?array
 {
-    $path = cs_pair_path($dataDir);
+    $path = carolsync_pair_path($dataDir);
     $raw = is_file($path) ? @file_get_contents($path, false, null, 0, 4096) : false;
     $d = is_string($raw) ? json_decode($raw, true) : null;
     if (!is_array($d) || !is_string($d['address'] ?? null) || !is_string($d['id'] ?? null)
         || !is_string($d['poll'] ?? null) || !is_string($d['code'] ?? null) || !is_int($d['at'] ?? null)
-        || $now - $d['at'] > CS_PAIR_TTL_S) {
+        || $now - $d['at'] > CAROLSYNC_PAIR_TTL_S) {
         return null;
     }
     return $d;
 }
 
-function cs_clear_pair(string $dataDir): void
+function carolsync_clear_pair(string $dataDir): void
 {
-    @unlink(cs_pair_path($dataDir));
+    @unlink(carolsync_pair_path($dataDir));
 }
 
 /** Ask CarolSync at $address to connect: [pending, null] or [null, error]. */
-function cs_pair_start(callable $http, string $address, string $fppName, int $now): array
+function carolsync_pair_start(callable $http, string $address, string $fppName, int $now): array
 {
-    $name = 'FPP ' . (cs_host_name(strtolower($fppName)) ?? 'player');
-    $r = cs_call($http, $address, null, 'POST', '/api/pair/request', ['name' => $name]);
+    $name = 'FPP ' . (carolsync_host_name(strtolower($fppName)) ?? 'player');
+    $r = carolsync_call($http, $address, null, 'POST', '/api/pair/request', ['name' => $name]);
     if ($r['code'] === 0) {
         return [null, 'CarolSync did not answer at ' . $address . ' (' . $r['error'] . ')'];
     }
@@ -963,9 +981,9 @@ function cs_pair_start(callable $http, string $address, string $fppName, int $no
 }
 
 /** Ask whether the request was allowed: ['status' => waiting|allowed|denied|expired|error, 'token'?, 'error'?]. */
-function cs_pair_poll(callable $http, array $pending): array
+function carolsync_pair_poll(callable $http, array $pending): array
 {
-    $r = cs_call($http, $pending['address'], null, 'POST', '/api/pair/poll', ['id' => $pending['id'], 'poll' => $pending['poll']]);
+    $r = carolsync_call($http, $pending['address'], null, 'POST', '/api/pair/poll', ['id' => $pending['id'], 'poll' => $pending['poll']]);
     if ($r['code'] !== 200 || !is_array($r['json'])) {
         return ['status' => 'error', 'error' => $r['code'] === 0 ? 'CarolSync did not answer (' . $r['error'] . ')'
             : 'CarolSync answered HTTP ' . $r['code']];
@@ -973,7 +991,7 @@ function cs_pair_poll(callable $http, array $pending): array
     $status = $r['json']['status'] ?? null;
     if ($status === 'allowed') {
         $token = $r['json']['token'] ?? null;
-        if (!is_string($token) || cs_token_error($token) !== null) {
+        if (!is_string($token) || carolsync_token_error($token) !== null) {
             return ['status' => 'error', 'error' => 'CarolSync sent a key this plugin cannot use'];
         }
         return ['status' => 'allowed', 'token' => $token];

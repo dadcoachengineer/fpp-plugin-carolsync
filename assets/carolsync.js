@@ -1,4 +1,4 @@
-// CarolSync FPP plugin pages. Each page includes this (cs_asset_tags); it acts only where it finds
+// CarolSync FPP plugin pages. Each page includes this (carolsync_asset_tags); it acts only where it finds
 // its own root element. Everything shown comes from /api/plugin/fpp-plugin-carolsync/ and is
 // written with textContent, never as HTML.
 (function () {
@@ -6,8 +6,21 @@
 
   var API = '/api/plugin/fpp-plugin-carolsync/';
   var POLL_MS = 1000;
+
+  // Every request here runs FPP's whole PHP API. On a single-core board that is a real share of the
+  // only core, so there the page waits longer between requests, and longer again when replies are slow:
+  // the next status request waits ten times as long as the last one took, the preview four times.
+  // Elsewhere it asks again a set time after each reply. (Read when a page starts: this script
+  // runs before the page's markup is there.)
+  function oneCore() {
+    var root = document.querySelector('.cs[data-cpu-cores]');
+    return !!root && Number(root.getAttribute('data-cpu-cores')) === 1;
+  }
+
+  function nextDelay(base, took, factor, cap) { return Math.min(cap, Math.max(base, factor * took)); }
   var GLYPHS = { not_set_up: '○', unreachable: '✕', token_rejected: '✕', degraded: '!', idle: '–', live: '●' };
   var LEVEL_GLYPHS = { error: '✕', warning: '!', info: 'i' };
+  var LEVEL_CLASS = { error: 'text-bg-danger', warning: 'text-bg-warning', info: 'text-bg-info' };
   var VOICE_TEXT = { low: 'low', high: 'high', any: 'any (sings with all)', all: 'all (no split)' };
 
   function $(id) { return document.getElementById(id); }
@@ -53,6 +66,20 @@
     return true;
   }
 
+  // Where to get CarolSync itself (lib CAROLSYNC_SETUP_URL), from the page's root element.
+  function setupUrl() {
+    var root = document.querySelector('.cs[data-setup-url]');
+    return root ? root.getAttribute('data-setup-url') : '';
+  }
+
+  function extLink(href, text) {
+    var a = el('a', null, text);
+    if (/^https:\/\//.test(href || '')) a.href = href;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    return a;
+  }
+
   function fmtMs(ms) { return ms == null ? '-' : Math.round(ms).toLocaleString('en-US') + ' ms'; }
   function fmtPct(p) { return p == null ? '-' : (Math.round(p * 10) / 10) + '%'; }
   function fmtS(s) { return s == null ? '-' : (Math.round(s * 10) / 10).toFixed(1) + ' s'; }
@@ -68,6 +95,14 @@
     setText('cs-label', state.label);
     setText('cs-headline', state.headline);
     setText('cs-body', state.body);
+    var link = $('cs-state-link');
+    if (link) {
+      link.hidden = !state.link;
+      if (state.link) {
+        if (/^https:\/\//.test(state.link.href || '')) link.href = state.link.href;
+        link.textContent = state.link.text;
+      }
+    }
   }
 
   // ---- status page ----
@@ -79,13 +114,15 @@
       var tr = el('tr');
       tr.setAttribute('data-level', h.level);
       var icon = el('td', 'cs-col-icon');
-      var glyph = el('span', 'cs-level', LEVEL_GLYPHS[h.level] || '?');
+      var glyph = el('span', 'cs-level ' + (LEVEL_CLASS[h.level] || 'text-bg-secondary'), LEVEL_GLYPHS[h.level] || '?');
       glyph.setAttribute('role', 'img');
       glyph.setAttribute('aria-label', h.level);
       icon.appendChild(glyph);
       tr.appendChild(icon);
       tr.appendChild(el('td', null, h.message));
-      tr.appendChild(el('td', 'cs-muted', h.fix));
+      var fix = el('td', 'cs-muted', h.fix);
+      if (h.link) { fix.appendChild(document.createTextNode(' ')); fix.appendChild(extLink(h.link.href, h.link.text)); }
+      tr.appendChild(fix);
       body.appendChild(tr);
     });
     var any = items && items.length;
@@ -132,8 +169,9 @@
   // ---- face preview: each prop's real pixels, drawn where its nodes sit in the xLights model ----
 
   var FACES_MS = 200;
+  var PREVIEW_KEY = 'carolsync.preview';
   var TILE_PX = window.matchMedia('(max-width: 640px)').matches ? 112 : 140;
-  var UNLIT = '#262c33';
+  var UNLIT = getComputedStyle(document.documentElement).getPropertyValue('--bs-gray-800').trim() || 'gray';
   var tiles = new Map();
   var layout = { props: null, loading: false };
 
@@ -203,20 +241,45 @@
     tiles.forEach(function (t, name) { drawTile(t, f.px[name], f.lit[name]); });
   }
 
+  // The preview is the page's heaviest part (five requests a second), so it can be turned off, and it
+  // starts off on a single-core board. The choice is kept in this browser.
+  function previewWanted() {
+    var v = null;
+    try { v = localStorage.getItem(PREVIEW_KEY); } catch (e) { /* private mode: no storage */ }
+    return v === 'on' ? true : v === 'off' ? false : !oneCore();
+  }
+
   function startFaces() {
-    var timer = null;
+    var timer = null, on = previewWanted(), button = $('cs-faces-toggle'), pace = oneCore() ? 4 : 0;
+    function show() {
+      $('cs-faces').hidden = !on;
+      button.textContent = on ? 'Hide preview' : 'Show preview';
+      button.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
     function tick() {
       timer = null;
+      if (!on) return;
       if (document.visibilityState === 'hidden' || $('cs-props-section').hidden) {
         timer = setTimeout(tick, 1000);
         return;
       }
+      var started = Date.now();
       var next = layout.props === null && !layout.loading ? loadLayout() : Promise.resolve();
       next.then(function () { return tiles.size ? request('GET', 'faces').then(renderFaces) : null; })
         .catch(function (e) { if (e.data && e.data.code === 'untrusted_host') return; })
-        .then(function () { if (!timer) timer = setTimeout(tick, tiles.size ? FACES_MS : 2000); });
+        .then(function () {
+          if (!timer && on) timer = setTimeout(tick, tiles.size ? nextDelay(FACES_MS, Date.now() - started, pace, 5000) : 2000);
+        });
     }
+    button.addEventListener('click', function () {
+      on = !on;
+      try { localStorage.setItem(PREVIEW_KEY, on ? 'on' : 'off'); } catch (e) { /* not kept */ }
+      show();
+      if (on && !timer) tick();
+      if (!on && timer) { clearTimeout(timer); timer = null; }
+    });
     $('cs-refresh').addEventListener('click', function () { layout.props = null; });
+    show();
     tick();
   }
 
@@ -240,7 +303,9 @@
     dl.replaceChildren(frag);
   }
 
-  var current = { sync: null, busy: false, editing: false };
+  // want: the value to send next; latest: the last value asked for, until every change is sent;
+  // saveAfter: Save pressed, to send once the changes before it are in.
+  var current = { sync: null, editing: false, sending: false, want: null, latest: null, saveAfter: false, wroteAt: 0 };
 
   function renderStatus(view) {
     $('cs-untrusted').hidden = true;
@@ -283,17 +348,48 @@
     setText('cs-sync-reset', 'Back to config.yaml (' + syncMs(conf) + ')');
   }
 
-  function syncWrite(method, path, body) {
-    if (current.busy) return;
-    current.busy = true;
+  // Every change counts: taps made while a change is on its way add up, and the newest value is sent
+  // as soon as that one is in. One request at a time, in order; Save goes after the changes before it.
+  function pumpSync() {
+    if (current.sending) return;
+    var op;
+    if (current.want != null) {
+      op = ['PUT', 'sync', { face_offset_ms: current.want }];
+      current.want = null;
+    } else if (current.saveAfter) {
+      current.saveAfter = false;
+      op = ['POST', 'sync-save', {}];
+    } else {
+      current.latest = null;
+      current.editing = false;
+      return;
+    }
+    current.sending = true;
     setText('cs-sync-error', '');
-    request(method, path, body)
-      .then(renderStatus)
-      .catch(function (e) { if (!showUntrusted(e)) setText('cs-sync-error', e.message); })
-      .then(function () { current.busy = false; current.editing = false; });
+    request(op[0], op[1], op[2])
+      .then(function (view) {
+        if (current.want == null && !current.saveAfter) { current.editing = false; renderStatus(view); }
+      })
+      .catch(function (e) {
+        current.want = null; current.latest = null; current.saveAfter = false; current.editing = false;
+        if (!showUntrusted(e)) setText('cs-sync-error', e.message);
+      })
+      .then(function () { current.sending = false; current.wroteAt = Date.now(); pumpSync(); });
   }
 
-  function setOffset(ms) { syncWrite('PUT', 'sync', { face_offset_ms: ms }); }
+  function setOffset(ms) {
+    current.want = current.latest = ms;
+    current.editing = true;
+    setText('cs-offset', syncMs(ms));
+    $('cs-sync-range').value = ms;
+    if (document.activeElement !== $('cs-sync-input')) $('cs-sync-input').value = ms;
+    pumpSync();
+  }
+
+  // What a nudge adds to: the value last asked for, if it isn't in yet.
+  function offsetNow() {
+    return current.latest != null ? current.latest : current.sync ? current.sync.face_offset_ms : null;
+  }
 
   function clampOffset(v) {
     var s = current.sync || {};
@@ -303,40 +399,54 @@
   function startStatus() {
     document.querySelectorAll('#cs-sync-section [data-step]').forEach(function (btn) {
       btn.addEventListener('click', function () {
-        var s = current.sync;
-        if (!s || s.face_offset_ms == null) return;
-        setOffset(clampOffset(s.face_offset_ms + Number(btn.getAttribute('data-step'))));
+        var now = offsetNow();
+        if (now == null) return;
+        setOffset(clampOffset(now + Number(btn.getAttribute('data-step'))));
       });
     });
     var range = $('cs-sync-range');
     range.addEventListener('input', function () { current.editing = true; setText('cs-offset', syncMs(Number(range.value))); });
     range.addEventListener('change', function () { setOffset(clampOffset(Number(range.value))); });     // on release
+    // Dragged back to where it started: no change event, so stop holding the display here.
+    ['pointerup', 'blur'].forEach(function (ev) {
+      range.addEventListener(ev, function () {
+        setTimeout(function () { if (current.want == null && !current.sending) current.editing = false; }, 0);
+      });
+    });
     $('cs-sync-input').addEventListener('change', function (e) {
       var v = Number(e.target.value);
       if (e.target.value === '' || !isFinite(v)) { setText('cs-sync-error', 'Enter a number of milliseconds.'); return; }
+      e.target.value = clampOffset(v);
       setOffset(clampOffset(v));
     });
     $('cs-sync-reset').addEventListener('click', function () {
       if (current.sync && current.sync.config_face_offset_ms != null) setOffset(current.sync.config_face_offset_ms);
     });
-    $('cs-sync-save').addEventListener('click', function () { syncWrite('POST', 'sync-save', {}); });
+    $('cs-sync-save').addEventListener('click', function () { current.saveAfter = true; pumpSync(); });
 
     request('GET', 'setup').then(function (s) {
       var link = $('cs-open-ui');
       if (s.address) { link.href = s.address + '/'; link.hidden = false; }
     }).catch(function () { /* the status poll reports refusals */ });
 
-    var timer = null, stopped = false;
+    var timer = null, stopped = false, slow = oneCore(), base = slow ? 2 * POLL_MS : POLL_MS;
     function tick() {
       timer = null;
       if (stopped || document.visibilityState === 'hidden') return;
+      var started = Date.now();
       request('GET', 'status')
-        .then(renderStatus)
+        .then(function (view) {
+          // asked before a sync change landed: its offset is older than the one on screen
+          if (started < current.wroteAt && current.sync) view.sync = current.sync;
+          renderStatus(view);
+        })
         .catch(function (e) {
           if (showUntrusted(e)) { stopped = true; return; }
           showState({ key: 'unreachable', label: 'No answer', headline: 'FPP did not answer.', body: e.message });
         })
-        .then(function () { if (!timer && !stopped) timer = setTimeout(tick, POLL_MS); });
+        .then(function () {
+          if (!timer && !stopped) timer = setTimeout(tick, slow ? nextDelay(base, Date.now() - started, 10, 10000) : base);
+        });
     }
     document.addEventListener('visibilitychange', function () {
       if (document.visibilityState === 'visible' && !timer) tick();
@@ -419,12 +529,14 @@
 
   var PAIR_POLL_MS = 2000;
   var pairTimer = null;
+  var pairRun = 0;              // bumped by Cancel and each new Connect: answers for an older run are dropped
 
   function pairError(e) {
     if (!showUntrusted(e)) setText('cs-pair-error', e.message);
   }
 
   function stopPairing() {
+    pairRun++;
     clearTimeout(pairTimer);
     pairTimer = null;
     $('cs-pairing').hidden = true;
@@ -434,14 +546,16 @@
   }
 
   function pollPairing() {
+    var run = pairRun;
     request('POST', 'pair-poll', {}).then(function (r) {
+      if (run !== pairRun) return;
       if (r.status === 'allowed') {
         stopPairing();
         $('cs-found').replaceChildren();
         setText('cs-find-status', '');
         $('cs-paired').hidden = false;
         result('Connected to ' + r.address + '.', true);
-        return request('GET', 'setup').then(applySetup).then(loadDebug);
+        return request('GET', 'setup').then(applySetup).then(loadDebug).catch(pairError);
       }
       if (r.status === 'denied' || r.status === 'expired') {
         stopPairing();
@@ -451,7 +565,7 @@
       }
       setText('cs-pair-wait', r.status === 'error' ? 'Still waiting (' + r.error + ')…' : 'Waiting for you to allow it…');
       pairTimer = setTimeout(pollPairing, PAIR_POLL_MS);
-    }).catch(function (e) { stopPairing(); pairError(e); });
+    }).catch(function (e) { if (run !== pairRun) return; stopPairing(); pairError(e); });
   }
 
   function connect(address) {
@@ -460,7 +574,9 @@
     $('cs-find').disabled = true;
     $('cs-pair-typed').disabled = true;
     document.querySelectorAll('#cs-found button').forEach(function (b) { b.disabled = true; });
+    var run = ++pairRun;
     request('POST', 'pair', { address: address }).then(function (r) {
+      if (run !== pairRun) return;
       setText('cs-pair-code', r.code);
       var link = $('cs-pair-link');
       link.href = r.address + '/';
@@ -468,7 +584,7 @@
       setText('cs-pair-wait', 'Waiting for you to allow it…');
       $('cs-pairing').hidden = false;
       pairTimer = setTimeout(pollPairing, PAIR_POLL_MS);
-    }).catch(function (e) { stopPairing(); pairError(e); });
+    }).catch(function (e) { if (run !== pairRun) return; stopPairing(); pairError(e); });
   }
 
   function renderFound(r) {
@@ -493,10 +609,13 @@
       list.appendChild(li);
     });
     if (!r.found.length) {
-      setText('cs-find-status', r.networks.length
+      var box = $('cs-find-status');
+      setText(box, (r.networks.length
         ? 'No CarolSync found on ' + r.networks.map(function (ip) { return ip.replace(/\.\d+$/, '.0/24'); }).join(', ')
-          + '. Type its address below.'
-        : 'This FPP has no local network address to look on. Type the address below.');
+          + '. Type its address below'
+        : 'This FPP has no local network address to look on. Type the address below') + ', or ');
+      box.appendChild(extLink(setupUrl(), 'set CarolSync up'));
+      box.appendChild(document.createTextNode(' if you haven\'t yet.'));
     } else {
       setText('cs-find-status', r.found.length === 1 ? 'Found 1.' : 'Found ' + r.found.length + '.');
     }

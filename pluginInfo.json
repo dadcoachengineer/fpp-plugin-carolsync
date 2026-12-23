@@ -2,7 +2,7 @@
   "repoName": "fpp-plugin-carolsync",
   "name": "CarolSync",
   "author": "Jason Shearer",
-  "description": "Status, live sync control and setup for a CarolSync sidecar, which lip-syncs singing-face props to live radio vocals. Needs a CarolSync sidecar on another machine.",
+  "description": "Status, live sync control and setup for CarolSync, which moves singing-face mouths to a live radio stream's vocals. CarolSync runs on another computer, and After Hours Music plays the sound (FPP 10 installs it for you).",
   "homeURL": "https://github.com/dadcoachengineer/carolsync",
   "srcURL": "https://github.com/dadcoachengineer/fpp-plugin-carolsync.git",
   "bugURL": "https://github.com/dadcoachengineer/fpp-plugin-carolsync/issues",
@@ -10,12 +10,18 @@
   "allowUpdates": 1,
   "releaseNotesStyle": "gitHistory",
   "privacy": {
-    "summary": "Talks only to the CarolSync sidecar at the address you enter, usually on your own network. Nothing goes to the internet.",
+    "summary": "Talks to the CarolSync server you connect it to, on your own network, and looks for one on your local network when you press Find. Nothing goes to the internet.",
     "sends": [
       {
-        "to": "http://the CarolSync sidecar address you enter",
-        "what": "the access code you saved, and the sync and setup changes you make",
-        "why": "to show the sidecar's status and let you control it",
+        "to": "http://the CarolSync server address you enter",
+        "what": "its access key, this FPP's name when you connect, and the sync changes you make",
+        "why": "to show CarolSync's status and let you control it",
+        "alwaysOn": false
+      },
+      {
+        "to": "http://every address on this FPP's local networks",
+        "what": "a request asking whether CarolSync is there (port 8020)",
+        "why": "to find CarolSync when you press Find",
         "alwaysOn": false
       }
     ],
@@ -24,7 +30,7 @@
     "remoteAccess": "none",
     "systemChanges": [],
     "closedCode": false,
-    "other": "Reads After Hours Music's settings (its plugindata config and the stream it plays now) to check that it plays CarolSync's stream, and may look up that stream's host name on your network to compare. Never changes them. The saved connection (address, access code, trusted host names) is kept in this plugin's own plugindata folder (mode 0600) and removed on uninstall (kept across a Reinstall)."
+    "other": "Anyone who can open this FPP's pages can use the saved connection: they can change CarolSync's sync offset and save it to CarolSync's config.yaml without CarolSync's password, as with FPP's own pages. Reads After Hours Music's settings (its plugindata config and the stream it plays now) to check that it plays CarolSync's stream, and may look up that stream's host name on your network to compare. Never changes them. The saved connection (address, access code, trusted host names) is kept in this plugin's own plugindata folder (mode 0600) and removed on uninstall (kept across a Reinstall)."
   },
   "versions": [
     {
@@ -40,5 +46,9 @@
       "sha": ""
     }
   ],
-  "dependencies": {}
+  "dependencies": {
+    "plugins": [
+      "fpp-after-hours"
+    ]
+  }
 }
