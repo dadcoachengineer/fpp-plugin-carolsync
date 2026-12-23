@@ -12,7 +12,7 @@ plugin. On FPP 10 the Plugin Manager installs it along with this plugin. On FPP 
 yourself. This plugin reads After Hours' settings to check that it plays CarolSync's stream, and never
 changes them.
 
-Version 0.2.0. Submitted to FPP's Plugin Manager and waiting on review.
+Version 0.2.0. Listed in FPP's Plugin Manager under Audio.
 
 ## Pages
 
@@ -37,7 +37,10 @@ press **Show preview**. The page stops asking while its tab is hidden.
 
 ## Install
 
-Until it is in FPP's plugin list, install it from this URL:
+In FPP, open Content Setup > Plugin Manager, find **CarolSync** under Audio and press **Install**.
+On FPP 10 that installs After Hours Music along with it.
+
+If CarolSync isn't in the list, install it from this URL instead:
 
 `https://raw.githubusercontent.com/dadcoachengineer/fpp-plugin-carolsync/main/pluginInfo.json`
 
