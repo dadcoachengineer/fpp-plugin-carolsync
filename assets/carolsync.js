@@ -529,14 +529,14 @@
 
   var PAIR_POLL_MS = 2000;
   var pairTimer = null;
-  var pairRun = 0;              // bumped by Cancel and each new Connect: answers for an older run are dropped
+  var pairRun = 0;              // bumped by each new Connect: answers for an older one are dropped
+  var pairCancelled = false;    // Cancel pressed: late answers are dropped, except "allowed" (#19)
 
   function pairError(e) {
     if (!showUntrusted(e)) setText('cs-pair-error', e.message);
   }
 
   function stopPairing() {
-    pairRun++;
     clearTimeout(pairTimer);
     pairTimer = null;
     $('cs-pairing').hidden = true;
@@ -549,7 +549,9 @@
     var run = pairRun;
     request('POST', 'pair-poll', {}).then(function (r) {
       if (run !== pairRun) return;
+      // Allowed even though Cancel was pressed meanwhile: the connection is already saved, so say so.
       if (r.status === 'allowed') {
+        pairCancelled = false;
         stopPairing();
         $('cs-found').replaceChildren();
         setText('cs-find-status', '');
@@ -557,6 +559,7 @@
         result('Connected to ' + r.address + '.', true);
         return request('GET', 'setup').then(applySetup).then(loadDebug).catch(pairError);
       }
+      if (pairCancelled) return;
       if (r.status === 'denied' || r.status === 'expired') {
         stopPairing();
         setText('cs-pair-error', r.status === 'denied' ? 'CarolSync said no. Press Connect to ask again.'
@@ -565,7 +568,7 @@
       }
       setText('cs-pair-wait', r.status === 'error' ? 'Still waiting (' + r.error + ')…' : 'Waiting for you to allow it…');
       pairTimer = setTimeout(pollPairing, PAIR_POLL_MS);
-    }).catch(function (e) { if (run !== pairRun) return; stopPairing(); pairError(e); });
+    }).catch(function (e) { if (run !== pairRun || pairCancelled) return; stopPairing(); pairError(e); });
   }
 
   function connect(address) {
@@ -575,8 +578,9 @@
     $('cs-pair-typed').disabled = true;
     document.querySelectorAll('#cs-found button').forEach(function (b) { b.disabled = true; });
     var run = ++pairRun;
+    pairCancelled = false;
     request('POST', 'pair', { address: address }).then(function (r) {
-      if (run !== pairRun) return;
+      if (run !== pairRun || pairCancelled) return;
       setText('cs-pair-code', r.code);
       var link = $('cs-pair-link');
       link.href = r.address + '/';
@@ -584,7 +588,7 @@
       setText('cs-pair-wait', 'Waiting for you to allow it…');
       $('cs-pairing').hidden = false;
       pairTimer = setTimeout(pollPairing, PAIR_POLL_MS);
-    }).catch(function (e) { if (run !== pairRun) return; stopPairing(); pairError(e); });
+    }).catch(function (e) { if (run !== pairRun || pairCancelled) return; stopPairing(); pairError(e); });
   }
 
   function renderFound(r) {
@@ -635,6 +639,7 @@
       if (ev.key === 'Enter') { ev.preventDefault(); connect($('cs-pair-address').value); }
     });
     $('cs-pair-cancel').addEventListener('click', function () {
+      pairCancelled = true;
       stopPairing();
       request('POST', 'pair-cancel', {}).catch(function () {});
     });
